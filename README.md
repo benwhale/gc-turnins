@@ -1,1 +1,81 @@
-# gc-turnins
+<img align="left" src="images/icon.png" width="80" height="80" alt="GC Turn-ins icon"/>
+
+# GC Turn-ins
+
+Today's Grand Company supply and provisioning missions, and the cheapest way to fill them.
+<br clear="left"/>
+
+A Dalamud plugin that remembers your daily Grand Company supply (crafter) and provisioning (gatherer) list. For each item it checks what you already hold, looks up market prices on [Universalis](https://universalis.app), and tells you whether to craft, gather or buy it. It hands the crafting and gathering over to Artisan and GatherBuddy, and gathers up a shopping list of the materials worth buying.
+
+It never buys anything for you, and it never crafts or gathers anything by itself.
+
+## Install
+
+This plugin isn't on the official Dalamud plugin list. It's available from [benwhale's plugin repository](https://github.com/benwhale/dalamud-plugins): add that to Dalamud once, and after that this plugin installs and updates like any other.
+
+You need [XIVLauncher](https://goatcorp.github.io/) with Dalamud (in-game plugins) enabled.
+
+1. In game, type `/xlsettings` and open the **Experimental** tab.
+2. Scroll past **Dev Plugin Locations** to **Custom Plugin Repositories**. If there's a warning, read it and accept it.
+3. Paste this URL into the empty box, click **+**, and make sure **Enabled** is ticked:
+   ```
+   https://raw.githubusercontent.com/benwhale/dalamud-plugins/main/repo.json
+   ```
+4. Click **Save and Close**.
+5. Type `/xlplugins`, search for **GC Turn-ins** and click **Install**.
+
+[Artisan](https://github.com/PunishXIV/Artisan) and [GatherBuddy](https://github.com/Ottermandias/GatherBuddy) are optional. Without them, the Craft and Gather buttons are greyed out, and everything else still works.
+
+## Using it
+
+Type `/gcturnins`.
+
+**Getting today's list.** The game only sends the list when you look at it, so do one of these once a day:
+
+- Open **Timers** (Duty menu, or the hourglass on the server info bar), then **Grand Company Supply/Provisioning Missions**. This gives the eight supply items.
+- Talk to your Grand Company's **personnel officer** and open the supply list. This gives the supply *and* the three provisioning items, with their seal and exp rewards.
+
+The list is remembered until it changes, at 20:00 UTC each day.
+
+**Today's missions** has one row per item:
+
+| Column | What it shows |
+| --- | --- |
+| Job | The class the mission is for and your level in it |
+| Item | The item and how many are wanted. A ★ means a bonus item: extra rewards today |
+| Have | How many you hold: bags, armoury chest, and (if turned on) retainers and the saddlebag |
+| Buy it | What the missing ones cost on the market board |
+| Mats | What the materials you're missing cost, if you can craft it |
+| Do | **Have it**, **Craft**, **Gather**, **Buy** or **Buy (cheap)**. Hover it for the reason and the full list of steps |
+
+The buttons:
+
+- **Craft** asks Artisan to craft the item. Buy or gather the materials first.
+- **Recipe** opens the game's crafting log at the recipe.
+- **Gather** asks GatherBuddy where to find the item (`/gather`, or `/gatherfish` for fish).
+- **Market** copies the item's name to your clipboard and posts a link in chat. Paste the name into the market board's search, or right-click the link and choose **Search for Item**.
+
+At the bottom it adds up what doing every mission would cost, and how much gil per seal that works out to.
+
+**Shopping list** adds up everything worth buying across all of today's missions: finished items to buy and materials for the ones you'll craft, minus what you already hold. Items you could gather yourself are marked **or gather**.
+
+**To gather** lists the materials and items that nobody's selling but you can gather.
+
+`/gcturnins config` opens the settings.
+
+## How it decides
+
+- **Supply (crafter) items:** if you can craft it with the mission's class, it adds up the materials you don't have. For a material it uses the cheaper of buying it or crafting it from its own materials with any crafter you've levelled. It then picks crafting if that's no dearer than buying the finished item. When buying finished items, it prices HQ (double seals and exp) unless you turn that off.
+- **Provisioning (gatherer) items:** gather it, unless buying costs no more than your "cheap" limit (1,500 gil by default), or you can't gather it.
+- Everything you hold is counted once across the whole list, so two missions never both count the same items.
+- Prices are the cheapest listing on your data centre (or only your world, in the settings), refreshed every 30 minutes. Buying many of something often costs more than the cheapest listing suggests.
+
+## Limits
+
+- Retainers and the saddlebag are only readable while they're open, so their contents are remembered from the last time you opened each one.
+- Provisioning items only show up after you've opened the supply list at the personnel officer; the Timers window doesn't show them in a way the plugin can read yet. `/gcturnins dump` writes the Timers window's values to `/xllog`, which helps work out where they are.
+- Expert deliveries aren't included.
+
+## Disclaimer
+
+Using any third-party plugin is against the FINAL FANTASY XIV Terms of Service, and Square Enix has said that accounts using them can be suspended or banned. **You use these plugins at your own risk.**

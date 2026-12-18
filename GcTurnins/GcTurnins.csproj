@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <Author>benwhale</Author>
+    <Name>GC Turn-ins</Name>
+    <Punchline>Today's Grand Company supply and provisioning missions, and the cheapest way to fill them.</Punchline>
+    <Description>Remembers your daily Grand Company supply and provisioning list, checks what you already have (bags, armoury, retainers, saddlebag), looks up market prices on Universalis and tells you whether to craft, gather or buy each item. Craft and Gather buttons hand the work to Artisan and GatherBuddy, and a shopping list gathers up the materials worth buying.</Description>
+    <RepoUrl>https://github.com/benwhale/gc-turnins</RepoUrl>
+    <Tags>grand company;supply;provisioning;crafting;gathering;market board;universalis;dailies</Tags>
+    <IconUrl>https://raw.githubusercontent.com/benwhale/gc-turnins/main/images/icon.png</IconUrl>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,294 @@
+using System;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Colors;
+using Dalamud.Interface.Utility.Raii;
+using Dalamud.Interface.Windowing;
+using GcTurnins.Data;
+using GcTurnins.Planning;
+
+namespace GcTurnins.Windows;
+
+public sealed class MainWindow : Window
+{
+    private readonly Plugin plugin;
+
+    public MainWindow(Plugin plugin) : base("GC Turn-ins###GcTurninsMain")
+    {
+        this.plugin = plugin;
+        Size = new Vector2(760, 460);
+        SizeCondition = ImGuiCond.FirstUseEver;
+    }
+
+    public override void OnOpen() => plugin.Refresh();
+
+    public override void Draw()
+    {
+        if (plugin.Character() is not { } ch)
+        {
+            ImGui.TextWrapped("Log in to a character to see your Grand Company turn-ins.");
+            return;
+        }
+
+        DrawStatus(ch);
+        if (plugin.Plan is not { } plan) return;
+
+        using var tabs = ImRaii.TabBar("tabs");
+        if (!tabs) return;
+        using (var tab = ImRaii.TabItem("Today's missions"))
+            if (tab) DrawMissions(plan);
+        using (var tab = ImRaii.TabItem($"Shopping list ({plan.Shopping.Count})###shop"))
+            if (tab) DrawShopping(plan);
+        using (var tab = ImRaii.TabItem($"To gather ({plan.Gathering.Count})###gather"))
+            if (tab) DrawGathering(plan);
+    }
+
+    private void DrawStatus(CharacterData ch)
+    {
+        var now = DateTime.UtcNow;
+        if (ch.Missions.Count == 0)
+        {
+            ImGui.TextWrapped("No list yet. Open the Timers window (Duty > Timers), then Grand Company Supply/Provisioning Missions, "
+                + "or talk to your Grand Company's personnel officer. The list is remembered until the daily reset.");
+            return;
+        }
+
+        if (!plugin.HasTodaysList(ch))
+            ImGui.TextColored(ImGuiColors.DalamudYellow, "This is yesterday's list: open the Timers window or the personnel officer to get today's.");
+        else
+        {
+            var left = ch.MissionsValidUntilUtc - now;
+            ImGui.TextDisabled($"From the {ch.MissionsSource}. New list in {(int)left.TotalHours}h {left.Minutes}m.");
+        }
+
+        if (!ch.Missions.Any(m => m.IsProvisioning))
+            ImGui.TextColored(ImGuiColors.DalamudGrey,
+                "Provisioning (gatherer) items show up once you've opened the supply list at the personnel officer.");
+
+        var scope = plugin.PriceScope();
+        ImGui.TextDisabled($"Prices: {(scope == "" ? "unknown world" : scope)} (Universalis){(plugin.Prices.IsBusy ? ", updating..." : "")}");
+        if (plugin.Prices.LastError is { } err)
+            ImGui.TextColored(ImGuiColors.DalamudRed, err);
+
+        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 120);
+        if (ImGui.SmallButton("Refresh prices"))
+        {
+            plugin.Prices.Clear();
+            plugin.Refresh();
+        }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Settings")) plugin.ConfigWindow.Toggle();
+        ImGui.Spacing();
+    }
+
+    private static Vector4 VerdictColour(Verdict v) => v switch
+    {
+        Verdict.Have => ImGuiColors.HealerGreen,
+        Verdict.Craft => ImGuiColors.TankBlue,
+        Verdict.Gather => ImGuiColors.ParsedGold,
+        Verdict.Buy => ImGuiColors.DalamudOrange,
+        _ => ImGuiColors.DalamudGrey,
+    };
+
+    private static string VerdictText(MissionPlan p) => p.Verdict switch
+    {
+        Verdict.Have => "Have it",
+        Verdict.Craft => "Craft",
+        Verdict.Gather => "Gather",
+        Verdict.Buy => p.Mission.IsProvisioning && p.CanGather ? "Buy (cheap)" : "Buy",
+        _ => "No route",
+    };
+
+    private static string Gil(int? g) => g == null ? "-" : $"{g:N0}";
+
+    private void DrawMissions(Plan plan)
+    {
+        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY;
+        var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
+        using (var table = ImRaii.Table("missions", 7, flags, new Vector2(0, height)))
+        {
+            if (!table) return;
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Job");
+            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Have");
+            ImGui.TableSetupColumn("Buy it");
+            ImGui.TableSetupColumn("Mats");
+            ImGui.TableSetupColumn("Do");
+            ImGui.TableSetupColumn("");
+            ImGui.TableHeadersRow();
+
+            foreach (var p in plan.Missions)
+            {
+                using var id = ImRaii.PushId((int)p.Mission.ClassJobId);
+                var m = p.Mission;
+                ImGui.TableNextRow();
+
+                ImGui.TableNextColumn();
+                var level = p.JobLevel > 0 ? p.JobLevel.ToString() : "locked";
+                ImGui.TextUnformatted($"{GameData.JobAbbreviation(m.ClassJobId)} {level}");
+
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted($"{GameData.ItemName(m.ItemId)} x{m.Quantity}");
+                if (m.Bonus)
+                {
+                    ImGui.SameLine();
+                    ImGui.TextColored(ImGuiColors.DalamudYellow, "★");
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("Bonus: extra rewards today.");
+                }
+                if (ImGui.IsItemHovered() && m.Seals > 0)
+                    ImGui.SetTooltip($"{m.Seals:N0} seals, {m.Exp:N0} exp each (double for HQ)");
+
+                ImGui.TableNextColumn();
+                var haveColour = p.Held >= m.Quantity ? ImGuiColors.HealerGreen : ImGuiColors.DalamudWhite;
+                ImGui.TextColored(haveColour, $"{p.Held}/{m.Quantity}");
+                if (p.HeldHq > 0 && ImGui.IsItemHovered()) ImGui.SetTooltip($"{p.HeldHq} HQ");
+
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(p.Needed > 0 ? Gil(p.BuyCost) : "");
+
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(p.Needed > 0 && p.CanCraft ? Gil(p.CraftCost) : "");
+
+                ImGui.TableNextColumn();
+                ImGui.TextColored(VerdictColour(p.Verdict), VerdictText(p));
+                if (ImGui.IsItemHovered()) DrawPlanTooltip(p);
+
+                ImGui.TableNextColumn();
+                DrawActions(p);
+            }
+        }
+
+        var cost = plan.Missions.Sum(p => p.Cost ?? 0);
+        var seals = plan.Missions.Where(p => p.Mission.Seals > 0).Sum(p => p.Mission.Seals);
+        var perSeal = seals > 0 && cost > 0 ? $", about {cost / (double)seals:N1} gil per seal" : "";
+        ImGui.TextUnformatted($"Doing all of it costs about {cost:N0} gil{(seals > 0 ? $" for {seals:N0} seals" : "")}{perSeal}.");
+    }
+
+    private static void DrawPlanTooltip(MissionPlan p)
+    {
+        using var tip = ImRaii.Tooltip();
+        ImGui.TextUnformatted(p.Why);
+        if (p.Steps.Count == 0) return;
+        ImGui.Separator();
+        foreach (var s in p.Steps)
+        {
+            var name = GameData.ItemName(s.ItemId);
+            ImGui.TextUnformatted(s.Kind switch
+            {
+                StepKind.Use => $"Use {s.Quantity} {name} you have",
+                StepKind.Buy => $"Buy {s.Quantity} {name} ({Gil(s.UnitPrice)} each)",
+                StepKind.Gather => $"Gather {s.Quantity} {name}",
+                StepKind.Craft => $"Craft {name} x{s.Quantity} ({GameData.JobAbbreviation(s.Recipe!.ClassJobId)})",
+                _ => name,
+            });
+        }
+    }
+
+    private static void DrawActions(MissionPlan p)
+    {
+        var m = p.Mission;
+        if (p.Verdict == Verdict.Have) return;
+
+        if (p.Verdict == Verdict.Craft && p.Recipe != null)
+        {
+            var crafts = (int)Math.Ceiling(p.Needed / (double)p.Recipe.Yield);
+            using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
+                if (ImGui.SmallButton("Craft")) Handoff.Craft(p.Recipe, crafts);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(Handoff.ArtisanLoaded
+                    ? $"Ask Artisan to craft {crafts}. Get any materials from the shopping list first."
+                    : "Needs Artisan.");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Recipe")) Handoff.OpenRecipe(p.Recipe);
+            ImGui.SameLine();
+        }
+
+        if (p.Verdict == Verdict.Gather || (m.IsProvisioning && p.CanGather))
+        {
+            using (ImRaii.Disabled(!Handoff.GatherBuddyLoaded))
+                if (ImGui.SmallButton("Gather")) Handoff.Gather(m.ItemId);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(Handoff.GatherBuddyLoaded ? "Ask GatherBuddy where to find it." : "Needs GatherBuddy.");
+            ImGui.SameLine();
+        }
+
+        if (GameData.IsTradable(m.ItemId))
+        {
+            if (ImGui.SmallButton("Market")) Handoff.Market(m.ItemId, !m.IsProvisioning && GameData.CanBeHq(m.ItemId));
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Copy the name and post a link in chat, for the market board.");
+        }
+    }
+
+    private static void DrawShopping(Plan plan)
+    {
+        if (plan.Shopping.Count == 0)
+        {
+            ImGui.TextWrapped("Nothing to buy.");
+            return;
+        }
+
+        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY;
+        var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
+        using (var table = ImRaii.Table("shopping", 5, flags, new Vector2(0, height)))
+        {
+            if (!table) return;
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Qty");
+            ImGui.TableSetupColumn("Each");
+            ImGui.TableSetupColumn("Total");
+            ImGui.TableSetupColumn("");
+            ImGui.TableHeadersRow();
+
+            var i = 0;
+            foreach (var s in plan.Shopping)
+            {
+                using var id = ImRaii.PushId(i++);
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(GameData.ItemName(s.ItemId) + (s.Hq ? " (HQ)" : ""));
+                if (s.YouCanGather)
+                {
+                    ImGui.SameLine();
+                    ImGui.TextColored(ImGuiColors.DalamudGrey, "or gather");
+                }
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(s.Quantity.ToString());
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(Gil(s.UnitPrice));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(Gil(s.UnitPrice * s.Quantity));
+                ImGui.TableNextColumn();
+                if (ImGui.SmallButton("Market")) Handoff.Market(s.ItemId, s.Hq);
+                if (s.YouCanGather && Handoff.GatherBuddyLoaded)
+                {
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("Gather")) Handoff.Gather(s.ItemId);
+                }
+            }
+        }
+        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil (cheapest listings; buying many can cost more).");
+    }
+
+    private static void DrawGathering(Plan plan)
+    {
+        if (plan.Gathering.Count == 0)
+        {
+            ImGui.TextWrapped("Nothing to gather.");
+            return;
+        }
+
+        var i = 0;
+        foreach (var g in plan.Gathering)
+        {
+            using var id = ImRaii.PushId(i++);
+            using (ImRaii.Disabled(!Handoff.GatherBuddyLoaded))
+                if (ImGui.SmallButton("Gather")) Handoff.Gather(g.ItemId);
+            ImGui.SameLine();
+            var job = g.Kind == GatherKind.None ? "" : $" ({GameData.JobAbbreviation(GameData.GathererJob(g.Kind))})";
+            ImGui.TextUnformatted($"{GameData.ItemName(g.ItemId)} x{g.Quantity}{job}");
+        }
+    }
+}
