@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using Dalamud.Game.Addon.Lifecycle;
+using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.IoC;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using GcTurnins.Data;
+using GcTurnins.Planning;
+using GcTurnins.Windows;
+
+namespace GcTurnins;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
+    [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
+    [PluginService] internal static IClientState ClientState { get; private set; } = null!;
+    [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
+    [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static IChatGui Chat { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
+    [PluginService] internal static IPluginLog Log { get; private set; } = null!;
+
+    private const string CommandName = "/gcturnins";
+    private const string SupplyAddon = "GrandCompanySupplyList";
+    private const string TimersAddon = "ContentsInfoDetail";
+    private static readonly TimeSpan RefreshEvery = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RememberEvery = TimeSpan.FromSeconds(3);
+
+    public Configuration Configuration { get; }
+    public Prices Prices { get; } = new();
+
+    public readonly WindowSystem WindowSystem = new("GcTurnins");
+    public MainWindow MainWindow { get; }
+    public ConfigWindow ConfigWindow { get; }
+
+    /// <summary>The latest plan, or null when not logged in or there's no list yet.</summary>
+    public Plan? Plan { get; private set; }
+
+    private DateTime lastRefresh = DateTime.MinValue;
+    private DateTime lastRemember = DateTime.MinValue;
+
+    public Plugin()
+    {
+        Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+
+        MainWindow = new MainWindow(this);
+        ConfigWindow = new ConfigWindow(this);
+        WindowSystem.AddWindow(MainWindow);
+        WindowSystem.AddWindow(ConfigWindow);
+
+        CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
+        {
+            HelpMessage = "Open GC Turn-ins. '/gcturnins config' opens settings.",
+        });
+
+        PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
+        PluginInterface.UiBuilder.OpenMainUi += MainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenConfigUi += ConfigWindow.Toggle;
+        Framework.Update += OnUpdate;
+
+        var addons = new[] { SupplyAddon, TimersAddon };
+        AddonLifecycle.RegisterListener(AddonEvent.PostSetup, addons, OnListAddon);
+        AddonLifecycle.RegisterListener(AddonEvent.PostRefresh, addons, OnListAddon);
+        AddonLifecycle.RegisterListener(AddonEvent.PostRequestedUpdate, addons, OnListAddon);
+    }
+
+    public void Dispose()
+    {
+        AddonLifecycle.UnregisterListener(OnListAddon);
+        Framework.Update -= OnUpdate;
+        PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
+        PluginInterface.UiBuilder.OpenMainUi -= MainWindow.Toggle;
+        PluginInterface.UiBuilder.OpenConfigUi -= ConfigWindow.Toggle;
+        WindowSystem.RemoveAllWindows();
+        CommandManager.RemoveHandler(CommandName);
+        Prices.Dispose();
+    }
+
+    /// <summary>The logged-in character's stored data, or null when not logged in.</summary>
+    public CharacterData? Character()
+    {
+        if (!PlayerState.IsLoaded || PlayerState.ContentId == 0) return null;
+        if (!Configuration.Characters.TryGetValue(PlayerState.ContentId, out var ch))
+            Configuration.Characters[PlayerState.ContentId] = ch = new CharacterData();
+        ch.Name = PlayerState.CharacterName;
+        return ch;
+    }
+
+    /// <summary>What to ask Universalis for: your current world, or its data centre.</summary>
+    public string PriceScope()
+    {
+        if (!PlayerState.IsLoaded || !PlayerState.CurrentWorld.IsValid) return "";
+        var world = PlayerState.CurrentWorld.Value;
+        return Configuration.PriceScope == global::GcTurnins.PriceScope.DataCenter && world.DataCenter.IsValid
+            ? world.DataCenter.Value.Name.ToString()
+            : world.Name.ToString();
+    }
+
+    public bool HasTodaysList(CharacterData ch) => ch.Missions.Count > 0 && DateTime.UtcNow < ch.MissionsValidUntilUtc;
+
+    /// <summary>Re-reads holdings and prices and re-plans. Cheap enough to run every couple of seconds.</summary>
+    public void Refresh()
+    {
+        lastRefresh = DateTime.UtcNow;
+        try
+        {
+            var ch = Character();
+            if (ch == null || ch.Missions.Count == 0)
+            {
+                Plan = null;
+                return;
+            }
+
+            var scope = PriceScope();
+            Prices.Request(scope, Planner.ItemsToPrice(ch.Missions), TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
+            Plan = new Planner(Configuration, ch, id => Prices.Get(scope, id)).Build(ch.Missions);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Couldn't plan the turn-ins");
+        }
+    }
+
+    private void OnUpdate(IFramework framework)
+    {
+        var now = DateTime.UtcNow;
+        if (now - lastRemember >= RememberEvery)
+        {
+            lastRemember = now;
+            if (Configuration.CountRetainers && Character() is { } ch && Holdings.Remember(ch))
+                Configuration.Save();
+        }
+
+        if (MainWindow.IsOpen && now - lastRefresh >= RefreshEvery)
+            Refresh();
+    }
+
+    private unsafe void OnListAddon(AddonEvent type, AddonArgs args)
+    {
+        try
+        {
+            var addon = (AtkUnitBase*)args.Addon.Address;
+            List<Mission>? missions;
+            string source;
+            if (args.AddonName == SupplyAddon)
+            {
+                missions = MissionReader.FromAgent();
+                source = "personnel officer";
+            }
+            else
+            {
+                missions = MissionReader.FromTimers(addon);
+                source = "Timers window";
+            }
+            if (missions == null || missions.Count == 0 || Character() is not { } ch) return;
+
+            // A list from the Timers window has no provisioning items unless the officer's copy matched it,
+            // so it doesn't replace a fuller list read today.
+            var now = DateTime.UtcNow;
+            if (HasTodaysList(ch) && missions.Count < ch.Missions.Count && SameSupply(ch.Missions, missions))
+                return;
+
+            ch.Missions = missions;
+            ch.MissionsValidUntilUtc = MissionReader.NextReset(now);
+            ch.MissionsSource = source;
+            Configuration.Save();
+            lastRefresh = DateTime.MinValue;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Couldn't read the supply list");
+        }
+    }
+
+    private static bool SameSupply(List<Mission> a, List<Mission> b)
+    {
+        foreach (var m in b)
+            if (!m.IsProvisioning && !a.Exists(x => x.ItemId == m.ItemId && x.ClassJobId == m.ClassJobId))
+                return false;
+        return true;
+    }
+
+    private unsafe void OnCommand(string command, string args)
+    {
+        switch (args.Trim().ToLowerInvariant())
+        {
+            case "config":
+                ConfigWindow.Toggle();
+                break;
+            case "dump":
+                var addon = GameGui.GetAddonByName(TimersAddon);
+                MissionReader.Dump((AtkUnitBase*)addon.Address);
+                Chat.Print("[GC Turn-ins] Wrote the Timers window's values to the log (/xllog).");
+                break;
+            default:
+                MainWindow.Toggle();
+                break;
+        }
+    }
+}
