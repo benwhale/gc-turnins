@@ -34,7 +34,7 @@ public sealed class LiveListings : IDisposable
     public event Action? Changed;
 
     /// <summary>The listing you last asked to buy, until the game confirms it.</summary>
-    private (uint ItemId, ulong ListingId)? buying;
+    private (uint ItemId, ulong ListingId, uint Quantity)? buying;
 
     public LiveListings()
     {
@@ -52,7 +52,7 @@ public sealed class LiveListings : IDisposable
 
     private void OnPurchaseRequested(IMarketBoardPurchaseHandler purchase)
     {
-        lock (gate) buying = (purchase.CatalogId, purchase.ListingId);
+        lock (gate) buying = (purchase.CatalogId, purchase.ListingId, purchase.ItemQuantity);
     }
 
     /// <summary>A listing you've bought is gone from the board: drop it so the plan doesn't tell you to buy it again.</summary>
@@ -60,7 +60,10 @@ public sealed class LiveListings : IDisposable
     {
         lock (gate)
         {
-            if (buying is not { } b || b.ItemId != purchase.CatalogId) return;
+            // The game reports an HQ purchase as the item id plus 1,000,000. A failed purchase doesn't match the quantity.
+            if (buying is not { } b) return;
+            var sameItem = purchase.CatalogId == b.ItemId || purchase.CatalogId == b.ItemId + 1_000_000;
+            if (!sameItem || purchase.ItemQuantity != b.Quantity) return;
             buying = null;
             if (!items.TryGetValue(b.ItemId, out var e) || !e.Listings.Remove(b.ListingId)) return;
         }
