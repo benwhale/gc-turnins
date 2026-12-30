@@ -10,7 +10,12 @@ using System.Threading.Tasks;
 namespace GcTurnins.Data;
 
 /// <summary>One listing on the market board. It can only be bought whole.</summary>
-public sealed record Listing(int PricePerUnit, int Quantity, bool Hq, string World, string Id = "");
+/// <param name="TotalTax">The tax the market board charges on the whole listing, when known (from the board itself).</param>
+public sealed record Listing(int PricePerUnit, int Quantity, bool Hq, string World, string Id = "", int? TotalTax = null)
+{
+    /// <summary>What buying it costs: the price plus the board's tax, or 5% (the most any city charges) if that's unknown.</summary>
+    public long Cost => (long)PricePerUnit * Quantity + (TotalTax ?? (long)Math.Ceiling(PricePerUnit * (double)Quantity * Price.Tax));
+}
 
 /// <summary>What buying enough of an item takes: which listings, how many you end up with, and the gil, tax included.</summary>
 public sealed record Purchase(int Needed, int Bought, int Cost, IReadOnlyList<Listing> Listings)
@@ -18,10 +23,11 @@ public sealed record Purchase(int Needed, int Bought, int Cost, IReadOnlyList<Li
     public int Spare => Bought - Needed;
 }
 
-/// <summary>The cheapest listings for an item (up to <see cref="Prices.ListingsPerItem"/>), cheapest first.</summary>
-public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc)
+/// <summary>The cheapest listings for an item, cheapest first.</summary>
+/// <param name="Live">Read from the market board in game, not Universalis.</param>
+public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc, bool Live = false)
 {
-    /// <summary>The market board adds up to 5% tax on top of the listed price, depending on the city.</summary>
+    /// <summary>The market board adds up to 5% tax on top of the listed price, depending on the city and the week.</summary>
     public const double Tax = 0.05;
 
     public int? MinNq => Listings.Where(l => !l.Hq).Select(l => (int?)l.PricePerUnit).FirstOrDefault();
@@ -61,7 +67,7 @@ public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc)
         for (var i = 0; i < listings.Count; i++)
         {
             var l = listings[i];
-            var price = (long)l.PricePerUnit * l.Quantity;
+            var price = l.Cost;
             // Downwards, so each listing is bought at most once.
             for (var q = quantity; q >= 0; q--)
             {
@@ -79,7 +85,7 @@ public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc)
         if (cost[quantity] == long.MaxValue) return null;
 
         var bought = used[quantity]!.Select(i => listings[i]).ToList();
-        var total = (int)Math.Min(int.MaxValue, Math.Ceiling(cost[quantity] * (1 + Tax)));
+        var total = (int)Math.Min(int.MaxValue, cost[quantity]);
         return new Purchase(quantity, got[quantity], total, bought);
     }
 }

@@ -25,6 +25,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IChatGui Chat { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
+    [PluginService] internal static IMarketBoard MarketBoard { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private const string CommandName = "/gcturnins";
@@ -35,6 +36,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public Configuration Configuration { get; }
     public Prices Prices { get; } = new();
+    public LiveListings Live { get; }
 
     public readonly WindowSystem WindowSystem = new("GcTurnins");
     public MainWindow MainWindow { get; }
@@ -45,6 +47,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private DateTime lastRefresh = DateTime.MinValue;
     private DateTime lastRemember = DateTime.MinValue;
+    private volatile bool replanSoon;
 
     public Plugin()
     {
@@ -56,6 +59,9 @@ public sealed class Plugin : IDalamudPlugin
             Configuration.Version = 2;
             Configuration.Save();
         }
+
+        Live = new LiveListings();
+        Live.Changed += () => replanSoon = true;
 
         MainWindow = new MainWindow(this);
         ConfigWindow = new ConfigWindow(this);
@@ -89,6 +95,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenConfigUi -= ConfigWindow.Toggle;
         WindowSystem.RemoveAllWindows();
         CommandManager.RemoveHandler(CommandName);
+        Live.Dispose();
         Prices.Dispose();
     }
 
@@ -130,7 +137,9 @@ public sealed class Plugin : IDalamudPlugin
             var scope = PriceScope();
             var (all, hq) = Planner.ItemsToPrice(ch.Missions, Configuration.PreferHq);
             Prices.Request(scope, all, hq, TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
-            Plan = new Planner(Configuration, ch, id => Prices.Get(scope, id)).Build(ch.Missions);
+            // What you've looked at on the board in game beats Universalis: it's your world, now, with the board's own tax.
+            var worldId = PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0;
+            Plan = new Planner(Configuration, ch, id => Live.Get(id, worldId) ?? Prices.Get(scope, id)).Build(ch.Missions);
         }
         catch (Exception ex)
         {
@@ -155,8 +164,11 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
-        if (MainWindow.IsOpen && now - lastRefresh >= RefreshEvery)
+        if (MainWindow.IsOpen && (replanSoon || now - lastRefresh >= RefreshEvery))
+        {
+            replanSoon = false;
             Refresh();
+        }
     }
 
     private unsafe void OnListAddon(AddonEvent type, AddonArgs args)

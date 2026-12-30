@@ -59,7 +59,8 @@ public sealed class MissionPlan
 /// <param name="Quantity">How many the missions need.</param>
 /// <param name="Purchase">Buying that many as whole listings, or null if not enough are listed.</param>
 /// <param name="Hq">Every listing in the purchase is HQ.</param>
-public sealed record ShoppingLine(uint ItemId, int Quantity, Purchase? Purchase, bool Hq, bool YouCanGather);
+/// <param name="Live">Priced from listings you opened at the market board in game, not Universalis.</param>
+public sealed record ShoppingLine(uint ItemId, int Quantity, Purchase? Purchase, bool Hq, bool YouCanGather, bool Live, DateTime PricedUtc);
 
 public sealed record GatherLine(uint ItemId, int Quantity, GatherKind Kind);
 
@@ -158,9 +159,10 @@ public sealed class Planner
         // One purchase per item for everything the missions need.
         foreach (var (id, qty) in demand.Where(d => d.Value > 0))
         {
-            var p = price(id)?.Buy(qty, buyHq.GetValueOrDefault(id));
+            var listings = price(id);
+            var p = listings?.Buy(qty, buyHq.GetValueOrDefault(id));
             var allHq = p != null && p.Listings.Count > 0 && p.Listings.All(l => l.Hq);
-            plan.Shopping.Add(new ShoppingLine(id, qty, p, allHq, YouCanGather(id)));
+            plan.Shopping.Add(new ShoppingLine(id, qty, p, allHq, YouCanGather(id), listings?.Live == true, listings?.FetchedUtc ?? default));
         }
         plan.Shopping.Sort((a, b) => (b.Purchase?.Cost ?? 0).CompareTo(a.Purchase?.Cost ?? 0));
 

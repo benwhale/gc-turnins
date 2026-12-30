@@ -44,7 +44,7 @@ The list is remembered until it changes, at 20:00 UTC each day.
 | Job | The class the mission is for and your level in it |
 | Item | The item and how many are wanted. A ★ means a bonus item: extra rewards today |
 | Have | How many you hold: bags, armoury chest, and (if turned on) retainers and the saddlebag |
-| Buy it | What buying the missing ones costs on the market board, as whole listings with tax |
+| Buy it | What buying the missing ones costs on the market board, as whole listings with tax (live listings if you've opened the item at a board) |
 | Mats | What the materials you're missing cost, if you can craft it. A blue **+2** means it includes making 2 of the materials yourself, because that's cheaper than buying them |
 | Do | **Have it**, **Craft**, **Gather**, **Buy** or **Buy (cheap)**. Hover it for the reason and the full list of steps |
 
@@ -73,6 +73,12 @@ At the bottom it adds up what doing every mission would cost, and how much gil p
 - Market board listings can only be bought whole, so it prices the real purchase. It looks at the 20 cheapest listings on the world you're on (or every world on your data centre, in the settings), plus the 20 cheapest HQ listings for items you'd buy HQ, and finds the cheapest set that adds up to what you need. A small stack at a higher price can beat a big cheap one. It adds 5% tax, the most any city charges, and refreshes every 30 minutes.
 - The shopping list buys each item once for the whole day's list. A mission's cost is what it adds to that list, so a stack bought for one mission can cover the next for nothing, and the missions' costs add up to the list's total.
 - If those 20 listings don't add up to enough, it says **not enough listed** rather than guessing.
+
+### Live prices at the market board
+
+Universalis is only as fresh as the last person who uploaded to it. When you're at a market board, open the items on the shopping list that are marked **check**. Each time the game shows you an item's listings, GC Turn-ins uses them instead of Universalis and works the whole plan out again. That covers the shopping list, craft or buy, and which sub-materials to make. Those listings are what you can buy right there, with the board's own tax, and the item is then marked **board** with how long ago you looked. They're used for 30 minutes, or until you change world.
+
+The plugin only listens to what the game shows you. It never sends a market board search or buys anything itself.
 
 ## Limits
 

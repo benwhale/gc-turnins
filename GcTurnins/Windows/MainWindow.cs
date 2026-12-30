@@ -71,7 +71,7 @@ public sealed class MainWindow : Window
         var scope = plugin.PriceScope();
         var where = scope == "" ? "unknown world"
             : plugin.Configuration.PriceScope == PriceScope.DataCenter ? $"every world on {scope}" : $"{scope} only";
-        ImGui.TextDisabled($"Prices: {where}, from Universalis, buying whole listings with tax{(plugin.Prices.IsBusy ? ", updating..." : "")}");
+        ImGui.TextDisabled($"Prices: {where}, from Universalis and any item you open at a market board, buying whole listings with tax{(plugin.Prices.IsBusy ? ", updating..." : "")}");
         if (plugin.Prices.LastError is { } err)
             ImGui.TextColored(ImGuiColors.DalamudRed, err);
 
@@ -263,8 +263,15 @@ public sealed class MainWindow : Window
             return;
         }
 
+        var toCheck = plan.Shopping.Count(s => !s.Live);
+        if (toCheck > 0)
+            ImGui.TextColored(ImGuiColors.DalamudYellow,
+                $"At a market board? Open each item marked \"check\" ({toCheck} left) and the plan redoes itself from the board's own listings.");
+        else
+            ImGui.TextColored(ImGuiColors.HealerGreen, "Every item is priced from the market board's own listings.");
+
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
-        using (var table = ImRaii.Table("shopping", 5, TableFlags, new Vector2(0, height)))
+        using (var table = ImRaii.Table("shopping", 6, TableFlags, new Vector2(0, height)))
         {
             if (!table) return;
             ImGui.TableSetupScrollFreeze(0, 1);
@@ -272,6 +279,7 @@ public sealed class MainWindow : Window
             ImGui.TableSetupColumn("Need");
             ImGui.TableSetupColumn("Buy these listings", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Cost");
+            ImGui.TableSetupColumn("Prices");
             ImGui.TableSetupColumn("");
             ImGui.TableHeadersRow();
 
@@ -297,6 +305,19 @@ public sealed class MainWindow : Window
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(Gil(s.Purchase?.Cost));
                 ImGui.TableNextColumn();
+                if (s.Live)
+                {
+                    var ago = Math.Max(0, (int)(DateTime.UtcNow - s.PricedUtc).TotalMinutes);
+                    ImGui.TextColored(ImGuiColors.HealerGreen, ago == 0 ? "board, now" : $"board, {ago}m ago");
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("From the listings you opened at the market board, with its own tax.");
+                }
+                else
+                {
+                    ImGui.TextColored(ImGuiColors.DalamudYellow, "check");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("From Universalis, which can be out of date. Open this item at a market board to use its live listings.");
+                }
+                ImGui.TableNextColumn();
                 if (ImGui.SmallButton("Market")) Handoff.Market(s.ItemId, s.Hq);
                 if (s.YouCanGather && Handoff.GatherBuddyLoaded)
                 {
@@ -305,7 +326,7 @@ public sealed class MainWindow : Window
                 }
             }
         }
-        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil with up to 5% tax. Listings are bought whole: each shows how many, at what price each.");
+        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil with tax. Listings are bought whole: each shows how many, at what price each.");
     }
 
     private static void DrawCrafting(Plan plan)
