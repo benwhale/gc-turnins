@@ -18,6 +18,22 @@ public static class Handoff
     private static bool IsLoaded(string internalName) =>
         Plugin.PluginInterface.InstalledPlugins.Any(p => p.InternalName == internalName && p.IsLoaded);
 
+    /// <summary>Artisan is crafting (or getting ready to). False if it isn't loaded.</summary>
+    public static bool ArtisanBusy
+    {
+        get
+        {
+            try
+            {
+                return Plugin.PluginInterface.GetIpcSubscriber<bool>("Artisan.IsBusy").InvokeFunc();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>Asks Artisan to craft a recipe this many times. Artisan handles the rest (and stops if you're missing materials).</summary>
     public static bool Craft(RecipeInfo recipe, int crafts)
     {

@@ -29,6 +29,10 @@ public static class GameData
     public static bool IsTradable(uint itemId) =>
         Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(itemId, out var item) && !item.IsUntradable;
 
+    /// <summary>Can be sold on the market board: tradable and in a market board category.</summary>
+    public static bool IsMarketable(uint itemId) =>
+        Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(itemId, out var item) && !item.IsUntradable && item.ItemSearchCategory.RowId != 0;
+
     /// <summary>Crystals, shards and clusters: item ids 2 to 19.</summary>
     public static bool IsCrystal(uint itemId) => itemId is >= 2 and <= 19;
 

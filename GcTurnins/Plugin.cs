@@ -49,6 +49,13 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin()
     {
         Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        if (Configuration.Version < 2)
+        {
+            // Prices now default to the world you're on, which is the market board you can use.
+            Configuration.PriceScope = global::GcTurnins.PriceScope.World;
+            Configuration.Version = 2;
+            Configuration.Save();
+        }
 
         MainWindow = new MainWindow(this);
         ConfigWindow = new ConfigWindow(this);
@@ -64,6 +71,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi += MainWindow.Toggle;
         PluginInterface.UiBuilder.OpenConfigUi += ConfigWindow.Toggle;
         Framework.Update += OnUpdate;
+        Framework.Update += CraftQueue.OnUpdate;
 
         var addons = new[] { SupplyAddon, TimersAddon };
         AddonLifecycle.RegisterListener(AddonEvent.PostSetup, addons, OnListAddon);
@@ -74,6 +82,7 @@ public sealed class Plugin : IDalamudPlugin
     public void Dispose()
     {
         AddonLifecycle.UnregisterListener(OnListAddon);
+        Framework.Update -= CraftQueue.OnUpdate;
         Framework.Update -= OnUpdate;
         PluginInterface.UiBuilder.Draw -= WindowSystem.Draw;
         PluginInterface.UiBuilder.OpenMainUi -= MainWindow.Toggle;
@@ -119,7 +128,8 @@ public sealed class Plugin : IDalamudPlugin
             }
 
             var scope = PriceScope();
-            Prices.Request(scope, Planner.ItemsToPrice(ch.Missions), TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
+            var (all, hq) = Planner.ItemsToPrice(ch.Missions, Configuration.PreferHq);
+            Prices.Request(scope, all, hq, TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
             Plan = new Planner(Configuration, ch, id => Prices.Get(scope, id)).Build(ch.Missions);
         }
         catch (Exception ex)

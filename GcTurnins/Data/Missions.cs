@@ -109,7 +109,9 @@ public static unsafe class MissionReader
         }
         if (result.Count == 0) return null;
 
-        var agentList = FromAgent();
+        // The agent's buffers are only safe to read while the officer's supply window has it open.
+        var agent = AgentGrandCompanySupply.Instance();
+        var agentList = agent != null && agent->IsAgentActive() ? FromAgent() : null;
         if (agentList != null)
         {
             var agentSupply = agentList.Where(m => !m.IsProvisioning).ToList();

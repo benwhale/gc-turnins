@@ -11,10 +11,10 @@ public enum PriceScope { World, DataCenter }
 [Serializable]
 public class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
 
-    /// <summary>Price against your current world, or the cheapest world on your data centre.</summary>
-    public PriceScope PriceScope { get; set; } = PriceScope.DataCenter;
+    /// <summary>Price against the world you're on (the market board you can use), or every world on your data centre.</summary>
+    public PriceScope PriceScope { get; set; } = PriceScope.World;
 
     /// <summary>For provisioning (gatherer) items: suggest buying when it costs this much or less in total.</summary>
     public int CheapBuyThreshold { get; set; } = 1500;

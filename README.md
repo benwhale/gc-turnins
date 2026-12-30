@@ -45,19 +45,21 @@ The list is remembered until it changes, at 20:00 UTC each day.
 | Item | The item and how many are wanted. A ★ means a bonus item: extra rewards today |
 | Have | How many you hold: bags, armoury chest, and (if turned on) retainers and the saddlebag |
 | Buy it | What buying the missing ones costs on the market board, as whole listings with tax |
-| Mats | What the materials you're missing cost, if you can craft it |
+| Mats | What the materials you're missing cost, if you can craft it. A blue **+2** means it includes making 2 of the materials yourself, because that's cheaper than buying them |
 | Do | **Have it**, **Craft**, **Gather**, **Buy** or **Buy (cheap)**. Hover it for the reason and the full list of steps |
 
 The buttons:
 
-- **Craft** asks Artisan to craft the item. Buy or gather the materials first.
+- **Craft** asks Artisan to make the item, including any materials the plan has you craft yourself. It makes them first, one recipe at a time, waiting for each to finish. Buy or gather the rest first.
 - **Recipe** opens the game's crafting log at the recipe.
 - **Gather** asks GatherBuddy where to find the item (`/gather`, or `/gatherfish` for fish).
 - **Market** copies the item's name to your clipboard and posts a link in chat. Paste the name into the market board's search, or right-click the link and choose **Search for Item**.
 
 At the bottom it adds up what doing every mission would cost, and how much gil per seal that works out to.
 
-**Shopping list** adds up everything worth buying across all of today's missions: finished items to buy and materials for the ones you'll craft, minus what you already hold. For each item it shows how many you need, how many you'd actually buy as whole listings (and how many would be spare), and the cost. Items you could gather yourself are marked **or gather**.
+**Shopping list** adds up everything worth buying across all of today's missions: finished items to buy and materials for the ones you'll craft, minus what you already hold. For each item it shows how many you need, exactly which listings to buy (how many in each, the price each and, when pricing a whole data centre, the world) with any spare, and the cost. Items you could gather yourself are marked **or gather**.
+
+**To craft** lists everything to make, materials first and then the mission items, with a button to have Artisan make the lot from top to bottom.
 
 **To gather** lists the materials and items that nobody's selling but you can gather.
 
@@ -65,11 +67,11 @@ At the bottom it adds up what doing every mission would cost, and how much gil p
 
 ## How it decides
 
-- **Supply (crafter) items:** if you can craft it with the mission's class, it adds up the materials you don't have. For a material it uses the cheaper of buying it or crafting it from its own materials with any crafter you've levelled. It then picks crafting if that's no dearer than buying the finished item. When buying finished items, it prices HQ (double seals and exp) unless you turn that off.
+- **Supply (crafter) items:** if you can craft it with the mission's class, it adds up the materials you don't have. For a material it uses the cheaper of buying it or crafting it from its own materials with any crafter you've levelled (up to four levels down). Extra items from a craft that makes several count towards later missions. It then picks crafting if that's no dearer than buying the finished item. When buying finished items, it prices HQ (double seals and exp) unless you turn that off.
 - **Provisioning (gatherer) items:** gather it, unless buying costs no more than your "cheap" limit (1,500 gil by default), or you can't gather it.
 - Everything you hold is counted once across the whole list, so two missions never both count the same items.
-- Market board listings can only be bought whole, so it prices the real purchase. It looks at the 20 cheapest listings on your data centre (or only your world, in the settings) and finds the cheapest set that adds up to what you need. A small stack at a higher price can beat a big cheap one. It adds 5% tax, the most any city charges, and refreshes every 30 minutes.
-- Spare items from a stack count towards the missions after it. The shopping list buys each item once for the whole day's list, and shows how many you'd have spare. Hover the amount to see which listings to buy and on which world.
+- Market board listings can only be bought whole, so it prices the real purchase. It looks at the 20 cheapest listings on the world you're on (or every world on your data centre, in the settings), plus the 20 cheapest HQ listings for items you'd buy HQ, and finds the cheapest set that adds up to what you need. A small stack at a higher price can beat a big cheap one. It adds 5% tax, the most any city charges, and refreshes every 30 minutes.
+- The shopping list buys each item once for the whole day's list. A mission's cost is what it adds to that list, so a stack bought for one mission can cover the next for nothing, and the missions' costs add up to the list's total.
 - If those 20 listings don't add up to enough, it says **not enough listed** rather than guessing.
 
 ## Limits

@@ -1,0 +1,94 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Dalamud.Plugin.Services;
+using GcTurnins.Data;
+
+namespace GcTurnins.Planning;
+
+/// <summary>
+/// Hands Artisan a list of crafts one at a time, materials first, waiting for each to finish before starting the next.
+/// Artisan's IPC takes one recipe at a time, so this is what lets one button make the sub-materials and then the item.
+/// If Artisan stops early (say a material is missing), the next craft is still tried and Artisan stops again; Stop
+/// clears the rest.
+/// </summary>
+public static class CraftQueue
+{
+    private enum Phase { Idle, Starting, Running }
+
+    private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(2);
+
+    private static readonly Queue<(RecipeInfo Recipe, int Crafts)> queue = new();
+    private static Phase phase = Phase.Idle;
+    private static DateTime phaseSince;
+    private static DateTime idleSince;
+
+    public static bool IsRunning => phase != Phase.Idle || queue.Count > 0;
+
+    /// <summary>What's being crafted now and how many crafts are left after it, for the window.</summary>
+    public static string Status { get; private set; } = "";
+
+    public static void Start(IEnumerable<(RecipeInfo Recipe, int Crafts)> crafts)
+    {
+        Stop();
+        foreach (var c in crafts.Where(c => c.Crafts > 0)) queue.Enqueue(c);
+    }
+
+    public static void Stop()
+    {
+        queue.Clear();
+        phase = Phase.Idle;
+        Status = "";
+    }
+
+    internal static void OnUpdate(IFramework framework)
+    {
+        if (!IsRunning) return;
+        var now = DateTime.UtcNow;
+        var busy = Handoff.ArtisanBusy;
+
+        switch (phase)
+        {
+            case Phase.Idle:
+                if (busy) return; // wait for anything Artisan is already doing
+                var (recipe, crafts) = queue.Dequeue();
+                if (!Handoff.Craft(recipe, crafts))
+                {
+                    Stop();
+                    return;
+                }
+                Status = $"Crafting {GameData.ItemName(recipe.ItemId)} x{crafts}" + (queue.Count > 0 ? $", then {queue.Count} more" : "");
+                phase = Phase.Starting;
+                phaseSince = now;
+                break;
+
+            case Phase.Starting:
+                // Artisan takes a moment to open the recipe and switch jobs before it reports busy.
+                if (busy)
+                {
+                    phase = Phase.Running;
+                    idleSince = DateTime.MaxValue;
+                }
+                else if (now - phaseSince > StartTimeout)
+                {
+                    phase = Phase.Idle; // it never started (nothing to craft with?): move on
+                    if (queue.Count == 0) Status = "";
+                }
+                break;
+
+            case Phase.Running:
+                // Artisan can look idle for a moment between crafts, so wait for it to stay idle.
+                if (busy)
+                {
+                    idleSince = DateTime.MaxValue;
+                    return;
+                }
+                if (idleSince == DateTime.MaxValue) idleSince = now;
+                if (now - idleSince < SettleTime) return;
+                phase = Phase.Idle;
+                if (queue.Count == 0) Status = "";
+                break;
+        }
+    }
+}

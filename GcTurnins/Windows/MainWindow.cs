@@ -17,7 +17,7 @@ public sealed class MainWindow : Window
     public MainWindow(Plugin plugin) : base("GC Turn-ins###GcTurninsMain")
     {
         this.plugin = plugin;
-        Size = new Vector2(760, 460);
+        Size = new Vector2(780, 480);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
@@ -40,6 +40,8 @@ public sealed class MainWindow : Window
             if (tab) DrawMissions(plan);
         using (var tab = ImRaii.TabItem($"Shopping list ({plan.Shopping.Count})###shop"))
             if (tab) DrawShopping(plan);
+        using (var tab = ImRaii.TabItem($"To craft ({plan.Crafting.Count})###craft"))
+            if (tab) DrawCrafting(plan);
         using (var tab = ImRaii.TabItem($"To gather ({plan.Gathering.Count})###gather"))
             if (tab) DrawGathering(plan);
     }
@@ -67,7 +69,9 @@ public sealed class MainWindow : Window
                 "Provisioning (gatherer) items show up once you've opened the supply list at the personnel officer.");
 
         var scope = plugin.PriceScope();
-        ImGui.TextDisabled($"Prices: {(scope == "" ? "unknown world" : scope)} (Universalis){(plugin.Prices.IsBusy ? ", updating..." : "")}");
+        var where = scope == "" ? "unknown world"
+            : plugin.Configuration.PriceScope == PriceScope.DataCenter ? $"every world on {scope}" : $"{scope} only";
+        ImGui.TextDisabled($"Prices: {where}, from Universalis, buying whole listings with tax{(plugin.Prices.IsBusy ? ", updating..." : "")}");
         if (plugin.Prices.LastError is { } err)
             ImGui.TextColored(ImGuiColors.DalamudRed, err);
 
@@ -79,6 +83,13 @@ public sealed class MainWindow : Window
         }
         ImGui.SameLine();
         if (ImGui.SmallButton("Settings")) plugin.ConfigWindow.Toggle();
+
+        if (CraftQueue.IsRunning)
+        {
+            ImGui.TextColored(ImGuiColors.TankBlue, CraftQueue.Status == "" ? "Artisan is crafting..." : CraftQueue.Status);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Stop after this")) CraftQueue.Stop();
+        }
         ImGui.Spacing();
     }
 
@@ -102,11 +113,13 @@ public sealed class MainWindow : Window
 
     private static string Gil(int? g) => g == null ? "-" : $"{g:N0}";
 
+    private const ImGuiTableFlags TableFlags =
+        ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY;
+
     private void DrawMissions(Plan plan)
     {
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY;
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
-        using (var table = ImRaii.Table("missions", 7, flags, new Vector2(0, height)))
+        using (var table = ImRaii.Table("missions", 7, TableFlags, new Vector2(0, height)))
         {
             if (!table) return;
             ImGui.TableSetupScrollFreeze(0, 1);
@@ -131,14 +144,14 @@ public sealed class MainWindow : Window
 
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted($"{GameData.ItemName(m.ItemId)} x{m.Quantity}");
+                if (ImGui.IsItemHovered() && m.Seals > 0)
+                    ImGui.SetTooltip($"{m.Seals:N0} seals, {m.Exp:N0} exp each (double for HQ)");
                 if (m.Bonus)
                 {
                     ImGui.SameLine();
                     ImGui.TextColored(ImGuiColors.DalamudYellow, "★");
                     if (ImGui.IsItemHovered()) ImGui.SetTooltip("Bonus: extra rewards today.");
                 }
-                if (ImGui.IsItemHovered() && m.Seals > 0)
-                    ImGui.SetTooltip($"{m.Seals:N0} seals, {m.Exp:N0} exp each (double for HQ)");
 
                 ImGui.TableNextColumn();
                 var haveColour = p.Held >= m.Quantity ? ImGuiColors.HealerGreen : ImGuiColors.DalamudWhite;
@@ -146,10 +159,24 @@ public sealed class MainWindow : Window
                 if (p.HeldHq > 0 && ImGui.IsItemHovered()) ImGui.SetTooltip($"{p.HeldHq} HQ");
 
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(p.Needed > 0 ? Gil(p.BuyCost) : "");
+                if (p.Needed > 0)
+                {
+                    ImGui.TextUnformatted(Gil(p.BuyCost) + (p.BuyIsNq ? " NQ" : ""));
+                    if (p.BuyIsNq && ImGui.IsItemHovered()) ImGui.SetTooltip("Not enough HQ is listed, so this is the price for NQ.");
+                }
 
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(p.Needed > 0 && p.CanCraft ? Gil(p.CraftCost) : "");
+                if (p.Needed > 0 && p.CanCraft)
+                {
+                    ImGui.TextUnformatted(Gil(p.CraftCost));
+                    if (p.SubCrafts > 0)
+                    {
+                        ImGui.SameLine(0, 2);
+                        ImGui.TextColored(ImGuiColors.TankBlue, $"+{p.SubCrafts}");
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip($"Includes making {p.SubCrafts} of the materials yourself, where that's cheaper than buying them. Hover the verdict for the steps.");
+                    }
+                }
 
                 ImGui.TableNextColumn();
                 ImGui.TextColored(VerdictColour(p.Verdict), VerdictText(p));
@@ -163,7 +190,7 @@ public sealed class MainWindow : Window
         var cost = plan.Missions.Sum(p => p.Cost ?? 0);
         var seals = plan.Missions.Where(p => p.Mission.Seals > 0).Sum(p => p.Mission.Seals);
         var perSeal = seals > 0 && cost > 0 ? $", about {cost / (double)seals:N1} gil per seal" : "";
-        ImGui.TextUnformatted($"Doing all of it costs about {cost:N0} gil{(seals > 0 ? $" for {seals:N0} seals" : "")}{perSeal}.");
+        ImGui.TextUnformatted($"Doing all of it costs about {cost:N0} gil{(seals > 0 ? $" for {seals:N0} seals" : "")}{perSeal}. Hover a verdict for its steps.");
     }
 
     private static void DrawPlanTooltip(MissionPlan p)
@@ -178,30 +205,13 @@ public sealed class MainWindow : Window
             ImGui.TextUnformatted(s.Kind switch
             {
                 StepKind.Use => $"Use {s.Quantity} {name} you have",
-                StepKind.Buy => $"Buy {s.Quantity} {name}: {Describe(s.Purchase!)}",
+                StepKind.Buy when s.Cost == 0 => $"Buy {s.Quantity} {name}: covered by a stack on the shopping list",
+                StepKind.Buy => $"Buy {s.Quantity} {name}{(s.Hq ? " (HQ)" : "")}: {Gil(s.Cost)} gil",
                 StepKind.Gather => $"Gather {s.Quantity} {name}",
                 StepKind.Craft => $"Craft {name} x{s.Quantity} ({GameData.JobAbbreviation(s.Recipe!.ClassJobId)})",
                 _ => name,
             });
         }
-    }
-
-    /// <summary>"one stack of 99 for 4,950 (96 spare)" or "3 listings for 1,200".</summary>
-    private static string Describe(Purchase p)
-    {
-        var what = p.Listings.Count == 1 ? $"one stack of {p.Bought}" : $"{p.Listings.Count} listings ({p.Bought} in all)";
-        return $"{what} for {p.Cost:N0} gil{(p.Spare > 0 ? $", {p.Spare} spare" : "")}";
-    }
-
-    private static void DrawListingsTooltip(Purchase p)
-    {
-        using var tip = ImRaii.Tooltip();
-        foreach (var l in p.Listings)
-        {
-            var world = l.World == "" ? "" : $" on {l.World}";
-            ImGui.TextUnformatted($"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0} each{world}");
-        }
-        ImGui.TextDisabled($"{p.Cost:N0} gil with tax");
     }
 
     private static void DrawActions(MissionPlan p)
@@ -211,13 +221,14 @@ public sealed class MainWindow : Window
 
         if (p.Verdict == Verdict.Craft && p.Recipe != null)
         {
-            var crafts = (int)Math.Ceiling(p.Needed / (double)p.Recipe.Yield);
+            var crafts = p.Steps.Where(s => s.Kind == StepKind.Craft).Select(s => (s.Recipe!, s.Quantity)).ToList();
             using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
-                if (ImGui.SmallButton("Craft")) Handoff.Craft(p.Recipe, crafts);
+                if (ImGui.SmallButton("Craft")) CraftQueue.Start(crafts);
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(Handoff.ArtisanLoaded
-                    ? $"Ask Artisan to craft {crafts}. Get any materials from the shopping list first."
-                    : "Needs Artisan.");
+                ImGui.SetTooltip(!Handoff.ArtisanLoaded ? "Needs Artisan."
+                    : crafts.Count > 1
+                        ? $"Ask Artisan to make the {crafts.Count - 1} materials first, then the item. Buy what's on the shopping list first."
+                        : "Ask Artisan to craft it. Buy what's on the shopping list first.");
             ImGui.SameLine();
             if (ImGui.SmallButton("Recipe")) Handoff.OpenRecipe(p.Recipe);
             ImGui.SameLine();
@@ -232,12 +243,17 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
         }
 
-        if (GameData.IsTradable(m.ItemId))
+        if (GameData.IsMarketable(m.ItemId))
         {
             if (ImGui.SmallButton("Market")) Handoff.Market(m.ItemId, !m.IsProvisioning && GameData.CanBeHq(m.ItemId));
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Copy the name and post a link in chat, for the market board.");
         }
     }
+
+    /// <summary>"99 at 50 (Phoenix)" for each listing, cheapest first.</summary>
+    private static string Listings(Purchase p) =>
+        string.Join(", ", p.Listings.OrderBy(l => l.PricePerUnit).Select(l =>
+            $"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0}{(l.World == "" ? "" : $" ({l.World})")}"));
 
     private static void DrawShopping(Plan plan)
     {
@@ -247,15 +263,14 @@ public sealed class MainWindow : Window
             return;
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY;
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
-        using (var table = ImRaii.Table("shopping", 5, flags, new Vector2(0, height)))
+        using (var table = ImRaii.Table("shopping", 5, TableFlags, new Vector2(0, height)))
         {
             if (!table) return;
             ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Item");
             ImGui.TableSetupColumn("Need");
-            ImGui.TableSetupColumn("Buy");
+            ImGui.TableSetupColumn("Buy these listings", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Cost");
             ImGui.TableSetupColumn("");
             ImGui.TableHeadersRow();
@@ -276,10 +291,7 @@ public sealed class MainWindow : Window
                 ImGui.TextUnformatted(s.Quantity.ToString());
                 ImGui.TableNextColumn();
                 if (s.Purchase is { } p)
-                {
-                    ImGui.TextUnformatted(p.Spare > 0 ? $"{p.Bought} ({p.Spare} spare)" : p.Bought.ToString());
-                    if (ImGui.IsItemHovered()) DrawListingsTooltip(p);
-                }
+                    ImGui.TextWrapped(Listings(p) + (p.Spare > 0 ? $"  ({p.Spare} spare)" : ""));
                 else
                     ImGui.TextColored(ImGuiColors.DalamudGrey, "not enough listed");
                 ImGui.TableNextColumn();
@@ -293,7 +305,36 @@ public sealed class MainWindow : Window
                 }
             }
         }
-        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil, buying whole listings, with up to 5% tax. Hover a Buy amount for the listings.");
+        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil with up to 5% tax. Listings are bought whole: each shows how many, at what price each.");
+    }
+
+    private static void DrawCrafting(Plan plan)
+    {
+        if (plan.Crafting.Count == 0)
+        {
+            ImGui.TextWrapped("Nothing to craft.");
+            return;
+        }
+
+        using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
+            if (ImGui.Button("Craft everything with Artisan"))
+                CraftQueue.Start(plan.Crafting.Select(c => (c.Recipe, c.Crafts)));
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(Handoff.ArtisanLoaded ? "Top to bottom, one at a time. Buy and gather the rest first." : "Needs Artisan.");
+        ImGui.TextDisabled("Materials first, then the mission items.");
+
+        var i = 0;
+        foreach (var c in plan.Crafting)
+        {
+            using var id = ImRaii.PushId(i++);
+            using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
+                if (ImGui.SmallButton("Craft")) CraftQueue.Start([(c.Recipe, c.Crafts)]);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Recipe")) Handoff.OpenRecipe(c.Recipe);
+            ImGui.SameLine();
+            var yield = c.Recipe.Yield > 1 ? $" (makes {c.Crafts * c.Recipe.Yield})" : "";
+            ImGui.TextUnformatted($"{GameData.ItemName(c.Recipe.ItemId)} x{c.Crafts}{yield}, {GameData.JobAbbreviation(c.Recipe.ClassJobId)}{(c.ForMission ? "" : "  (material)")}");
+        }
     }
 
     private static void DrawGathering(Plan plan)

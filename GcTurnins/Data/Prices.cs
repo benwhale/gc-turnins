@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -9,7 +10,7 @@ using System.Threading.Tasks;
 namespace GcTurnins.Data;
 
 /// <summary>One listing on the market board. It can only be bought whole.</summary>
-public sealed record Listing(int PricePerUnit, int Quantity, bool Hq, string World);
+public sealed record Listing(int PricePerUnit, int Quantity, bool Hq, string World, string Id = "");
 
 /// <summary>What buying enough of an item takes: which listings, how many you end up with, and the gil, tax included.</summary>
 public sealed record Purchase(int Needed, int Bought, int Cost, IReadOnlyList<Listing> Listings)
@@ -83,17 +84,22 @@ public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc)
     }
 }
 
-/// <summary>Looks up market prices on Universalis, a few items at a time, in the background.</summary>
+/// <summary>
+/// Looks up market listings on Universalis, a few items at a time, in the background. For items you'd want HQ, the
+/// cheapest HQ listings are asked for separately, because the cheapest listings overall are often all NQ.
+/// </summary>
 public sealed class Prices : IDisposable
 {
     /// <summary>How many of the cheapest listings to fetch for each item.</summary>
     public const int ListingsPerItem = 20;
 
     private const int MaxPerRequest = 50;
+    private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromMinutes(1);
 
     private readonly HttpClient http = new() { BaseAddress = new Uri("https://universalis.app/api/v2/"), Timeout = TimeSpan.FromSeconds(20) };
-    private readonly ConcurrentDictionary<(string Scope, uint ItemId), Price> cache = new();
-    private readonly ConcurrentDictionary<(string Scope, uint ItemId), byte> pending = new();
+    private readonly ConcurrentDictionary<(string Scope, uint ItemId, bool HqOnly), Price> cache = new();
+    private readonly ConcurrentDictionary<(string Scope, uint ItemId, bool HqOnly), byte> pending = new();
+    private readonly ConcurrentDictionary<(string Scope, uint ItemId, bool HqOnly), DateTime> failedAt = new();
 
     /// <summary>The error from the last failed lookup, shown in the window.</summary>
     public string? LastError { get; private set; }
@@ -102,62 +108,91 @@ public sealed class Prices : IDisposable
 
     public Prices() => http.DefaultRequestHeaders.UserAgent.ParseAdd("GcTurnins-DalamudPlugin/0.1");
 
-    public Price? Get(string scope, uint itemId) => cache.GetValueOrDefault((scope, itemId));
+    /// <summary>The listings known for an item: the cheapest overall plus, if fetched, the cheapest HQ ones.</summary>
+    public Price? Get(string scope, uint itemId)
+    {
+        var all = cache.GetValueOrDefault((scope, itemId, false));
+        var hq = cache.GetValueOrDefault((scope, itemId, true));
+        if (all == null || hq == null || hq.Listings.Count == 0) return all ?? hq;
+        var merged = all.Listings.Concat(hq.Listings.Where(h => h.Id == "" || all.Listings.All(a => a.Id != h.Id)))
+            .OrderBy(l => l.PricePerUnit).ToList();
+        return new Price(merged, all.FetchedUtc < hq.FetchedUtc ? all.FetchedUtc : hq.FetchedUtc);
+    }
 
-    /// <summary>Asks Universalis for any of these items it doesn't have a fresh price for. Returns at once.</summary>
-    public void Request(string scope, IEnumerable<uint> itemIds, TimeSpan maxAge)
+    /// <summary>Asks Universalis for any of these items it doesn't have fresh listings for. Returns at once.</summary>
+    public void Request(string scope, IEnumerable<uint> itemIds, IEnumerable<uint> hqItemIds, TimeSpan maxAge)
     {
         if (string.IsNullOrEmpty(scope)) return;
+        Queue(scope, itemIds, false, maxAge);
+        Queue(scope, hqItemIds, true, maxAge);
+    }
+
+    private void Queue(string scope, IEnumerable<uint> itemIds, bool hqOnly, TimeSpan maxAge)
+    {
         var now = DateTime.UtcNow;
         var wanted = itemIds.Distinct()
-            .Where(id => !(cache.TryGetValue((scope, id), out var p) && now - p.FetchedUtc < maxAge))
-            .Where(id => pending.TryAdd((scope, id), 0))
+            .Where(id => !(cache.TryGetValue((scope, id, hqOnly), out var p) && now - p.FetchedUtc < maxAge))
+            .Where(id => !(failedAt.TryGetValue((scope, id, hqOnly), out var t) && now - t < RetryAfterFailure))
+            .Where(id => pending.TryAdd((scope, id, hqOnly), 0))
             .ToList();
 
         foreach (var chunk in wanted.Chunk(MaxPerRequest))
-            _ = Task.Run(() => Fetch(scope, chunk));
+            _ = Task.Run(() => Fetch(scope, chunk, hqOnly));
     }
 
-    public void Clear() => cache.Clear();
+    public void Clear()
+    {
+        cache.Clear();
+        failedAt.Clear();
+    }
 
-    private async Task Fetch(string scope, uint[] ids)
+    private async Task Fetch(string scope, uint[] ids, bool hqOnly)
     {
         try
         {
-            const string listing = "listings.pricePerUnit,listings.quantity,listings.hq,listings.worldName";
+            const string listing = "listings.pricePerUnit,listings.quantity,listings.hq,listings.worldName,listings.listingID";
             var fields = $"itemID,{listing},items.itemID,{listing.Replace("listings.", "items.listings.")}";
-            var url = $"{Uri.EscapeDataString(scope)}/{string.Join(',', ids)}?listings={ListingsPerItem}&entries=0&fields={fields}";
+            var url = $"{Uri.EscapeDataString(scope)}/{string.Join(',', ids)}?listings={ListingsPerItem}&entries=0{(hqOnly ? "&hq=true" : "")}&fields={fields}";
             using var response = await http.GetAsync(url).ConfigureAwait(false);
+            var now = DateTime.UtcNow;
+
+            // Universalis answers 404 for an item that can't be sold on the market board: it has no listings.
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                foreach (var id in ids) cache[(scope, id, hqOnly)] = new Price([], now);
+                return;
+            }
             response.EnsureSuccessStatusCode();
             await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
-            var now = DateTime.UtcNow;
 
             // One item comes back as the item itself, several as { "items": { "<id>": {...} } }.
-            if (doc.RootElement.TryGetProperty("items", out var items))
+            if (doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Object)
             {
                 foreach (var prop in items.EnumerateObject())
                     if (uint.TryParse(prop.Name, out var id))
-                        cache[(scope, id)] = Parse(prop.Value, now);
+                        cache[(scope, id, hqOnly)] = Parse(prop.Value, now);
             }
             else if (ids.Length == 1)
             {
-                cache[(scope, ids[0])] = Parse(doc.RootElement, now);
+                cache[(scope, ids[0], hqOnly)] = Parse(doc.RootElement, now);
             }
 
-            // Items Universalis doesn't know (untradable ones) still count as looked up, with no price.
+            // Items Universalis doesn't know still count as looked up, with no listings.
             foreach (var id in ids)
-                cache.TryAdd((scope, id), new Price([], now));
+                cache.TryAdd((scope, id, hqOnly), new Price([], now));
             LastError = null;
         }
         catch (Exception ex)
         {
-            LastError = $"Couldn't reach Universalis: {ex.Message}";
+            var now = DateTime.UtcNow;
+            foreach (var id in ids) failedAt[(scope, id, hqOnly)] = now;
+            LastError = $"Couldn't reach Universalis: {ex.Message}. Trying again in a minute.";
             Plugin.Log.Warning(ex, "Universalis lookup failed");
         }
         finally
         {
-            foreach (var id in ids) pending.TryRemove((scope, id), out _);
+            foreach (var id in ids) pending.TryRemove((scope, id, hqOnly), out _);
         }
     }
 
@@ -173,7 +208,8 @@ public sealed class Prices : IDisposable
                 if (unit == null || qty == null) continue;
                 var hq = l.TryGetProperty("hq", out var h) && h.ValueKind == JsonValueKind.True;
                 var world = l.TryGetProperty("worldName", out var w) && w.ValueKind == JsonValueKind.String ? w.GetString() ?? "" : "";
-                listings.Add(new Listing(unit.Value, qty.Value, hq, world));
+                var id = l.TryGetProperty("listingID", out var i) && i.ValueKind == JsonValueKind.String ? i.GetString() ?? "" : "";
+                listings.Add(new Listing(unit.Value, qty.Value, hq, world, id));
             }
         }
         return new Price(listings.OrderBy(l => l.PricePerUnit).ToList(), now);
