@@ -144,8 +144,15 @@ public sealed class Plugin : IDalamudPlugin
         if (now - lastRemember >= RememberEvery)
         {
             lastRemember = now;
-            if (Configuration.CountRetainers && Character() is { } ch && Holdings.Remember(ch))
-                Configuration.Save();
+            try
+            {
+                if (Configuration.CountRetainers && Character() is { } ch && Holdings.Remember(ch))
+                    Configuration.Save();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Couldn't remember retainer or saddlebag contents");
+            }
         }
 
         if (MainWindow.IsOpen && now - lastRefresh >= RefreshEvery)

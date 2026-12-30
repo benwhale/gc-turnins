@@ -90,19 +90,34 @@ public sealed class Planner
 
     private readonly Configuration config;
     private readonly CharacterData ch;
-    private readonly Func<uint, Price?> price;
+    private readonly Func<uint, Price?> livePrice;
+
+    /// <summary>Listings read once per item for this plan, so a price arriving mid-plan can't make parts disagree.</summary>
+    private readonly Dictionary<uint, Price?> prices = new();
 
     /// <summary>What you hold and haven't planned to use yet.</summary>
     private Dictionary<uint, int> pool = new();
 
-    /// <summary>How many of each item (and whether HQ) the shopping list buys so far.</summary>
-    private Dictionary<(uint ItemId, bool Hq), int> demand = new();
+    /// <summary>How many of each item the shopping list buys so far.</summary>
+    private Dictionary<uint, int> demand = new();
+
+    /// <summary>
+    /// Whether each item on the shopping list is bought HQ. One purchase per item, so the first use of an item sets
+    /// it (a mission item wanted HQ that's also another mission's material is bought HQ for both).
+    /// </summary>
+    private Dictionary<uint, bool> buyHq = new();
 
     public Planner(Configuration config, CharacterData ch, Func<uint, Price?> price)
     {
         this.config = config;
         this.ch = ch;
-        this.price = price;
+        livePrice = price;
+    }
+
+    private Price? price(uint itemId)
+    {
+        if (!prices.TryGetValue(itemId, out var p)) prices[itemId] = p = livePrice(itemId);
+        return p;
     }
 
     /// <summary>
@@ -137,9 +152,9 @@ public sealed class Planner
             plan.Missions.Add(PlanMission(m));
 
         // One purchase per item for everything the missions need.
-        foreach (var ((id, hq), qty) in demand.Where(d => d.Value > 0))
+        foreach (var (id, qty) in demand.Where(d => d.Value > 0))
         {
-            var p = price(id)?.Buy(qty, hq);
+            var p = price(id)?.Buy(qty, buyHq.GetValueOrDefault(id));
             var allHq = p != null && p.Listings.Count > 0 && p.Listings.All(l => l.Hq);
             plan.Shopping.Add(new ShoppingLine(id, qty, p, allHq, YouCanGather(id)));
         }
@@ -164,20 +179,39 @@ public sealed class Planner
         }
         foreach (var (id, qty) in gather.OrderBy(g => GameData.GatherKindOf(g.Key)))
             plan.Gathering.Add(new GatherLine(id, qty, GameData.GatherKindOf(id)));
-        // Materials first, so what they go into can be made after them.
-        plan.Crafting.AddRange(crafts.Where(c => !c.ForMission));
+        // Materials first, each after the materials it's made from, then the mission items.
+        plan.Crafting.AddRange(MaterialsFirst(crafts.Where(c => !c.ForMission).ToList()));
         plan.Crafting.AddRange(crafts.Where(c => c.ForMission));
         return plan;
     }
 
     private static bool WantsHq(Mission m, bool preferHq) => preferHq && !m.IsProvisioning && GameData.CanBeHq(m.ItemId);
 
-    private (Dictionary<uint, int>, Dictionary<(uint, bool), int>) Save() => (new(pool), new(demand));
+    /// <summary>Orders crafts so none comes before a craft that makes one of its materials.</summary>
+    private static List<CraftLine> MaterialsFirst(List<CraftLine> lines)
+    {
+        var result = new List<CraftLine>();
+        var left = new List<CraftLine>(lines);
+        while (left.Count > 0)
+        {
+            var made = left.Select(l => l.Recipe.ItemId).ToHashSet();
+            var ready = left.FirstOrDefault(l => l.Recipe.Ingredients.All(i => !made.Contains(i.ItemId) || i.ItemId == l.Recipe.ItemId))
+                        ?? left[0]; // a loop can't happen with real recipes, but never spin
+            result.Add(ready);
+            left.Remove(ready);
+        }
+        return result;
+    }
 
-    private void Restore((Dictionary<uint, int> Pool, Dictionary<(uint, bool), int> Demand) saved)
+    private sealed record State(Dictionary<uint, int> Pool, Dictionary<uint, int> Demand, Dictionary<uint, bool> BuyHq);
+
+    private State Save() => new(new(pool), new(demand), new(buyHq));
+
+    private void Restore(State saved)
     {
         pool = saved.Pool;
         demand = saved.Demand;
+        buyHq = saved.BuyHq;
     }
 
     private int Available(uint itemId)
@@ -219,7 +253,8 @@ public sealed class Planner
     {
         usedHq = false;
         if (!GameData.IsMarketable(itemId) || price(itemId) is not { } p) return null;
-        var before = demand.GetValueOrDefault((itemId, hq));
+        hq = buyHq.TryGetValue(itemId, out var set) ? set : hq;
+        var before = demand.GetValueOrDefault(itemId);
         var now = p.Buy(before, hq);
         var after = p.Buy(before + quantity, hq);
         if (now == null || after == null) return null;
@@ -230,7 +265,9 @@ public sealed class Planner
 
     private void AddBuy(List<Step> steps, uint itemId, int quantity, bool hq, int cost)
     {
-        demand[(itemId, hq)] = demand.GetValueOrDefault((itemId, hq)) + quantity;
+        hq = buyHq.TryGetValue(itemId, out var set) ? set : hq;
+        buyHq[itemId] = hq;
+        demand[itemId] = demand.GetValueOrDefault(itemId) + quantity;
         steps.Add(new Step(StepKind.Buy, itemId, quantity, cost, Hq: hq));
     }
 
@@ -289,7 +326,7 @@ public sealed class Planner
         var canCraft = recipe != null && jobLevel >= recipe.Level;
         int? craftCost = null;
         List<Step>? craftSteps = null;
-        (Dictionary<uint, int>, Dictionary<(uint, bool), int>)? afterCraft = null;
+        State? afterCraft = null;
         if (canCraft)
         {
             var saved = Save();
@@ -311,7 +348,7 @@ public sealed class Planner
             why2 = buyCost == null ? "Not enough is listed to buy it." : craftCost == 0 ? "You have the materials." : $"Materials cost {craftCost:N0}, buying it costs {buyCost:N0}.";
             if (subCrafts > 0) why2 += $" Includes making {subCrafts} of the materials yourself.";
             steps.AddRange(craftSteps!);
-            Restore(afterCraft!.Value);
+            Restore(afterCraft!);
         }
         else if (buyCost != null)
         {

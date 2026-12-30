@@ -114,10 +114,14 @@ public sealed class Prices : IDisposable
         var all = cache.GetValueOrDefault((scope, itemId, false));
         var hq = cache.GetValueOrDefault((scope, itemId, true));
         if (all == null || hq == null || hq.Listings.Count == 0) return all ?? hq;
-        var merged = all.Listings.Concat(hq.Listings.Where(h => h.Id == "" || all.Listings.All(a => a.Id != h.Id)))
+        // The cheapest HQ listings are often among the cheapest overall too: don't count one twice.
+        var merged = all.Listings.Concat(hq.Listings.Where(h => !all.Listings.Any(a => SameListing(a, h))))
             .OrderBy(l => l.PricePerUnit).ToList();
         return new Price(merged, all.FetchedUtc < hq.FetchedUtc ? all.FetchedUtc : hq.FetchedUtc);
     }
+
+    private static bool SameListing(Listing a, Listing b) =>
+        a.Id != "" || b.Id != "" ? a.Id == b.Id : a with { Id = "" } == b with { Id = "" };
 
     /// <summary>Asks Universalis for any of these items it doesn't have fresh listings for. Returns at once.</summary>
     public void Request(string scope, IEnumerable<uint> itemIds, IEnumerable<uint> hqItemIds, TimeSpan maxAge)
