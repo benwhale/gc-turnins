@@ -79,6 +79,7 @@ public sealed class MainWindow : Window
         if (ImGui.SmallButton("Refresh prices"))
         {
             plugin.Prices.Clear();
+            plugin.Live.Clear();
             plugin.Refresh();
         }
         ImGui.SameLine();
@@ -255,7 +256,7 @@ public sealed class MainWindow : Window
         string.Join(", ", p.Listings.OrderBy(l => l.PricePerUnit).Select(l =>
             $"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0}{(l.World == "" ? "" : $" ({l.World})")}"));
 
-    private static void DrawShopping(Plan plan)
+    private void DrawShopping(Plan plan)
     {
         if (plan.Shopping.Count == 0)
         {
@@ -268,7 +269,7 @@ public sealed class MainWindow : Window
             ImGui.TextColored(ImGuiColors.DalamudYellow,
                 $"At a market board? Open each item marked \"check\" ({toCheck} left) and the plan redoes itself from the board's own listings.");
         else
-            ImGui.TextColored(ImGuiColors.HealerGreen, "Every item is priced from the market board's own listings.");
+            ImGui.TextColored(ImGuiColors.HealerGreen, "Every item has been checked at the market board.");
 
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
         using (var table = ImRaii.Table("shopping", 6, TableFlags, new Vector2(0, height)))
@@ -309,13 +310,17 @@ public sealed class MainWindow : Window
                 {
                     var ago = Math.Max(0, (int)(DateTime.UtcNow - s.PricedUtc).TotalMinutes);
                     ImGui.TextColored(ImGuiColors.HealerGreen, ago == 0 ? "board, now" : $"board, {ago}m ago");
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("From the listings you opened at the market board, with its own tax.");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip(plugin.Configuration.PriceScope == PriceScope.DataCenter
+                            ? "Your world's listings are from the market board, with its own tax. Other worlds' are from Universalis."
+                            : "From the listings you opened at the market board, with its own tax.");
                 }
                 else
                 {
                     ImGui.TextColored(ImGuiColors.DalamudYellow, "check");
                     if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("From Universalis, which can be out of date. Open this item at a market board to use its live listings.");
+                        ImGui.SetTooltip("From Universalis, which can be out of date. Open this item at a market board to use its live listings. "
+                            + "(If the board has none listed, it stays marked check.)");
                 }
                 ImGui.TableNextColumn();
                 if (ImGui.SmallButton("Market")) Handoff.Market(s.ItemId, s.Hq);

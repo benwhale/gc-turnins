@@ -139,7 +139,13 @@ public sealed class Plugin : IDalamudPlugin
             Prices.Request(scope, all, hq, TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
             // What you've looked at on the board in game beats Universalis: it's your world, now, with the board's own tax.
             var worldId = PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0;
-            Plan = new Planner(Configuration, ch, id => Live.Get(id, worldId) ?? Prices.Get(scope, id)).Build(ch.Missions);
+            // Pricing a whole data centre, the other worlds' listings still come from Universalis.
+            var dc = Configuration.PriceScope == global::GcTurnins.PriceScope.DataCenter;
+            Plan = new Planner(Configuration, ch, id =>
+            {
+                var universalis = Prices.Get(scope, id);
+                return Live.Get(id, worldId, dc ? universalis : null) ?? universalis;
+            }).Build(ch.Missions);
         }
         catch (Exception ex)
         {

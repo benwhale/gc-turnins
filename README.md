@@ -76,7 +76,7 @@ At the bottom it adds up what doing every mission would cost, and how much gil p
 
 ### Live prices at the market board
 
-Universalis is only as fresh as the last person who uploaded to it. When you're at a market board, open the items on the shopping list that are marked **check**. Each time the game shows you an item's listings, GC Turn-ins uses them instead of Universalis and works the whole plan out again. That covers the shopping list, craft or buy, and which sub-materials to make. Those listings are what you can buy right there, with the board's own tax, and the item is then marked **board** with how long ago you looked. They're used for 30 minutes, or until you change world.
+Universalis is only as fresh as the last person who uploaded to it. When you're at a market board, open the items on the shopping list that are marked **check**. Each time the game shows you an item's listings, GC Turn-ins uses them instead of Universalis and works the whole plan out again. That covers the shopping list, craft or buy, and which sub-materials to make. Those listings are what you can buy right there, with the board's own tax, and the item is then marked **board** with how long ago you looked. They're used for 30 minutes, or until you change world. If you price a whole data centre, the other worlds' listings still come from Universalis. A listing you buy is dropped, so the plan won't tell you to buy it again. An item with nothing listed at the board stays marked **check**.
 
 The plugin only listens to what the game shows you. It never sends a market board search or buys anything itself.
 

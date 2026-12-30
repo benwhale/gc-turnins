@@ -15,8 +15,8 @@ public sealed class LiveListings : IDisposable
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(30);
 
-    /// <summary>Packets for one item arriving closer together than this belong to the same look at the board.</summary>
-    private static readonly TimeSpan SameBatch = TimeSpan.FromSeconds(5);
+    /// <summary>A backstop: pages of one answer never arrive this far apart.</summary>
+    private static readonly TimeSpan SameBatch = TimeSpan.FromSeconds(30);
 
     private readonly object gate = new();
     private readonly Dictionary<uint, Entry> items = new();
@@ -25,6 +25,7 @@ public sealed class LiveListings : IDisposable
     {
         public required uint WorldId;
         public required string World;
+        public required int RequestId;
         public DateTime UpdatedUtc;
         public readonly Dictionary<ulong, Listing> Listings = new();
     }
@@ -32,18 +33,54 @@ public sealed class LiveListings : IDisposable
     /// <summary>Set when new listings arrive, so the plan is redone.</summary>
     public event Action? Changed;
 
-    public LiveListings() => Plugin.MarketBoard.OfferingsReceived += OnOfferings;
+    /// <summary>The listing you last asked to buy, until the game confirms it.</summary>
+    private (uint ItemId, ulong ListingId)? buying;
 
-    public void Dispose() => Plugin.MarketBoard.OfferingsReceived -= OnOfferings;
+    public LiveListings()
+    {
+        Plugin.MarketBoard.OfferingsReceived += OnOfferings;
+        Plugin.MarketBoard.PurchaseRequested += OnPurchaseRequested;
+        Plugin.MarketBoard.ItemPurchased += OnItemPurchased;
+    }
 
-    /// <summary>Live listings for an item on the world you're on now, or null if you haven't looked recently.</summary>
-    public Price? Get(uint itemId, uint worldId)
+    public void Dispose()
+    {
+        Plugin.MarketBoard.OfferingsReceived -= OnOfferings;
+        Plugin.MarketBoard.PurchaseRequested -= OnPurchaseRequested;
+        Plugin.MarketBoard.ItemPurchased -= OnItemPurchased;
+    }
+
+    private void OnPurchaseRequested(IMarketBoardPurchaseHandler purchase)
+    {
+        lock (gate) buying = (purchase.CatalogId, purchase.ListingId);
+    }
+
+    /// <summary>A listing you've bought is gone from the board: drop it so the plan doesn't tell you to buy it again.</summary>
+    private void OnItemPurchased(IMarketBoardPurchase purchase)
+    {
+        lock (gate)
+        {
+            if (buying is not { } b || b.ItemId != purchase.CatalogId) return;
+            buying = null;
+            if (!items.TryGetValue(b.ItemId, out var e) || !e.Listings.Remove(b.ListingId)) return;
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Live listings for an item on the world you're on now, or null if you haven't looked recently. When pricing a
+    /// whole data centre, <paramref name="otherWorlds"/> (Universalis) adds the listings on worlds other than this one.
+    /// </summary>
+    public Price? Get(uint itemId, uint worldId, Price? otherWorlds = null)
     {
         lock (gate)
         {
             if (!items.TryGetValue(itemId, out var e) || e.WorldId != worldId || DateTime.UtcNow - e.UpdatedUtc > MaxAge)
                 return null;
-            return new Price(e.Listings.Values.OrderBy(l => l.PricePerUnit).ToList(), e.UpdatedUtc, Live: true);
+            var listings = e.Listings.Values.AsEnumerable();
+            if (otherWorlds != null)
+                listings = listings.Concat(otherWorlds.Listings.Where(l => l.World != "" && l.World != e.World));
+            return new Price(listings.OrderBy(l => l.PricePerUnit).ToList(), e.UpdatedUtc, Live: true);
         }
     }
 
@@ -68,9 +105,10 @@ public sealed class LiveListings : IDisposable
 
             lock (gate)
             {
-                // A new look at the board replaces what was seen before; later pages of the same look add to it.
-                if (!items.TryGetValue(itemId, out var e) || e.WorldId != worldId || now - e.UpdatedUtc > SameBatch)
-                    items[itemId] = e = new Entry { WorldId = worldId, World = world };
+                // A new look at the board (a new request) replaces what was seen before; later pages of the same answer add to it.
+                if (!items.TryGetValue(itemId, out var e) || e.WorldId != worldId || e.RequestId != offerings.RequestId
+                    || now - e.UpdatedUtc > SameBatch)
+                    items[itemId] = e = new Entry { WorldId = worldId, World = world, RequestId = offerings.RequestId };
                 e.UpdatedUtc = now;
                 foreach (var l in listings)
                 {
