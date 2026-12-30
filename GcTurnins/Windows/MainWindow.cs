@@ -178,12 +178,30 @@ public sealed class MainWindow : Window
             ImGui.TextUnformatted(s.Kind switch
             {
                 StepKind.Use => $"Use {s.Quantity} {name} you have",
-                StepKind.Buy => $"Buy {s.Quantity} {name} ({Gil(s.UnitPrice)} each)",
+                StepKind.Buy => $"Buy {s.Quantity} {name}: {Describe(s.Purchase!)}",
                 StepKind.Gather => $"Gather {s.Quantity} {name}",
                 StepKind.Craft => $"Craft {name} x{s.Quantity} ({GameData.JobAbbreviation(s.Recipe!.ClassJobId)})",
                 _ => name,
             });
         }
+    }
+
+    /// <summary>"one stack of 99 for 4,950 (96 spare)" or "3 listings for 1,200".</summary>
+    private static string Describe(Purchase p)
+    {
+        var what = p.Listings.Count == 1 ? $"one stack of {p.Bought}" : $"{p.Listings.Count} listings ({p.Bought} in all)";
+        return $"{what} for {p.Cost:N0} gil{(p.Spare > 0 ? $", {p.Spare} spare" : "")}";
+    }
+
+    private static void DrawListingsTooltip(Purchase p)
+    {
+        using var tip = ImRaii.Tooltip();
+        foreach (var l in p.Listings)
+        {
+            var world = l.World == "" ? "" : $" on {l.World}";
+            ImGui.TextUnformatted($"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0} each{world}");
+        }
+        ImGui.TextDisabled($"{p.Cost:N0} gil with tax");
     }
 
     private static void DrawActions(MissionPlan p)
@@ -236,9 +254,9 @@ public sealed class MainWindow : Window
             if (!table) return;
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Qty");
-            ImGui.TableSetupColumn("Each");
-            ImGui.TableSetupColumn("Total");
+            ImGui.TableSetupColumn("Need");
+            ImGui.TableSetupColumn("Buy");
+            ImGui.TableSetupColumn("Cost");
             ImGui.TableSetupColumn("");
             ImGui.TableHeadersRow();
 
@@ -257,9 +275,15 @@ public sealed class MainWindow : Window
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(s.Quantity.ToString());
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(Gil(s.UnitPrice));
+                if (s.Purchase is { } p)
+                {
+                    ImGui.TextUnformatted(p.Spare > 0 ? $"{p.Bought} ({p.Spare} spare)" : p.Bought.ToString());
+                    if (ImGui.IsItemHovered()) DrawListingsTooltip(p);
+                }
+                else
+                    ImGui.TextColored(ImGuiColors.DalamudGrey, "not enough listed");
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(Gil(s.UnitPrice * s.Quantity));
+                ImGui.TextUnformatted(Gil(s.Purchase?.Cost));
                 ImGui.TableNextColumn();
                 if (ImGui.SmallButton("Market")) Handoff.Market(s.ItemId, s.Hq);
                 if (s.YouCanGather && Handoff.GatherBuddyLoaded)
@@ -269,7 +293,7 @@ public sealed class MainWindow : Window
                 }
             }
         }
-        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil (cheapest listings; buying many can cost more).");
+        ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil, buying whole listings, with up to 5% tax. Hover a Buy amount for the listings.");
     }
 
     private static void DrawGathering(Plan plan)

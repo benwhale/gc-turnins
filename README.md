@@ -44,7 +44,7 @@ The list is remembered until it changes, at 20:00 UTC each day.
 | Job | The class the mission is for and your level in it |
 | Item | The item and how many are wanted. A ★ means a bonus item: extra rewards today |
 | Have | How many you hold: bags, armoury chest, and (if turned on) retainers and the saddlebag |
-| Buy it | What the missing ones cost on the market board |
+| Buy it | What buying the missing ones costs on the market board, as whole listings with tax |
 | Mats | What the materials you're missing cost, if you can craft it |
 | Do | **Have it**, **Craft**, **Gather**, **Buy** or **Buy (cheap)**. Hover it for the reason and the full list of steps |
 
@@ -57,7 +57,7 @@ The buttons:
 
 At the bottom it adds up what doing every mission would cost, and how much gil per seal that works out to.
 
-**Shopping list** adds up everything worth buying across all of today's missions: finished items to buy and materials for the ones you'll craft, minus what you already hold. Items you could gather yourself are marked **or gather**.
+**Shopping list** adds up everything worth buying across all of today's missions: finished items to buy and materials for the ones you'll craft, minus what you already hold. For each item it shows how many you need, how many you'd actually buy as whole listings (and how many would be spare), and the cost. Items you could gather yourself are marked **or gather**.
 
 **To gather** lists the materials and items that nobody's selling but you can gather.
 
@@ -68,7 +68,9 @@ At the bottom it adds up what doing every mission would cost, and how much gil p
 - **Supply (crafter) items:** if you can craft it with the mission's class, it adds up the materials you don't have. For a material it uses the cheaper of buying it or crafting it from its own materials with any crafter you've levelled. It then picks crafting if that's no dearer than buying the finished item. When buying finished items, it prices HQ (double seals and exp) unless you turn that off.
 - **Provisioning (gatherer) items:** gather it, unless buying costs no more than your "cheap" limit (1,500 gil by default), or you can't gather it.
 - Everything you hold is counted once across the whole list, so two missions never both count the same items.
-- Prices are the cheapest listing on your data centre (or only your world, in the settings), refreshed every 30 minutes. Buying many of something often costs more than the cheapest listing suggests.
+- Market board listings can only be bought whole, so it prices the real purchase. It looks at the 20 cheapest listings on your data centre (or only your world, in the settings) and finds the cheapest set that adds up to what you need. A small stack at a higher price can beat a big cheap one. It adds 5% tax, the most any city charges, and refreshes every 30 minutes.
+- Spare items from a stack count towards the missions after it. The shopping list buys each item once for the whole day's list, and shows how many you'd have spare. Hover the amount to see which listings to buy and on which world.
+- If those 20 listings don't add up to enough, it says **not enough listed** rather than guessing.
 
 ## Limits
 

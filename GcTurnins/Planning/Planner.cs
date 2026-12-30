@@ -10,7 +10,8 @@ public enum Verdict { Have, Craft, Gather, Buy, Unknown }
 public enum StepKind { Use, Buy, Gather, Craft }
 
 /// <summary>One thing to do to get an item: use some you hold, buy, gather or craft it.</summary>
-public sealed record Step(StepKind Kind, uint ItemId, int Quantity, int? UnitPrice = null, RecipeInfo? Recipe = null);
+/// <param name="Purchase">For a Buy step: the listings to buy (whole stacks), what you end up with and what it costs.</param>
+public sealed record Step(StepKind Kind, uint ItemId, int Quantity, Purchase? Purchase = null, RecipeInfo? Recipe = null);
 
 public sealed class MissionPlan
 {
@@ -47,7 +48,9 @@ public sealed class MissionPlan
     };
 }
 
-public sealed record ShoppingLine(uint ItemId, int Quantity, int? UnitPrice, bool Hq, bool YouCanGather);
+/// <param name="Quantity">How many the missions need.</param>
+/// <param name="Purchase">Buying that many as whole listings, or null if not enough are listed.</param>
+public sealed record ShoppingLine(uint ItemId, int Quantity, Purchase? Purchase, bool Hq, bool YouCanGather);
 
 public sealed record GatherLine(uint ItemId, int Quantity, GatherKind Kind);
 
@@ -57,7 +60,7 @@ public sealed class Plan
     public List<ShoppingLine> Shopping { get; } = new();
     public List<GatherLine> Gathering { get; } = new();
 
-    public int ShoppingTotal => Shopping.Sum(s => (s.UnitPrice ?? 0) * s.Quantity);
+    public int ShoppingTotal => Shopping.Sum(s => s.Purchase?.Cost ?? 0);
 }
 
 /// <summary>
@@ -102,7 +105,7 @@ public sealed class Planner
             plan.Missions.Add(PlanMission(m));
 
         // Add up what to buy and gather across every mission.
-        var buy = new Dictionary<(uint, bool), (int Qty, int? Price)>();
+        var buy = new Dictionary<(uint, bool), int>();
         var gather = new Dictionary<uint, int>();
         foreach (var s in plan.Missions.SelectMany(p => p.Steps))
         {
@@ -111,16 +114,16 @@ public sealed class Planner
                 case StepKind.Buy:
                     var hq = plan.Missions.Any(p => p.Mission.ItemId == s.ItemId && p.Verdict == Verdict.Buy && WantsHq(p.Mission));
                     var key = (s.ItemId, hq);
-                    var old = buy.GetValueOrDefault(key);
-                    buy[key] = (old.Qty + s.Quantity, s.UnitPrice);
+                    buy[key] = buy.GetValueOrDefault(key) + s.Quantity;
                     break;
                 case StepKind.Gather:
                     gather[s.ItemId] = gather.GetValueOrDefault(s.ItemId) + s.Quantity;
                     break;
             }
         }
-        foreach (var ((id, hq), (qty, unit)) in buy.OrderByDescending(b => (b.Value.Price ?? 0) * b.Value.Qty))
-            plan.Shopping.Add(new ShoppingLine(id, qty, unit, hq, YouCanGather(id)));
+        // One purchase per item for everything the missions need, so one stack can cover several missions.
+        var lines = buy.Select(b => new ShoppingLine(b.Key.Item1, b.Value, price(b.Key.Item1)?.Buy(b.Value, b.Key.Item2), b.Key.Item2, YouCanGather(b.Key.Item1)));
+        plan.Shopping.AddRange(lines.OrderByDescending(l => l.Purchase?.Cost ?? 0));
         foreach (var (id, qty) in gather.OrderBy(g => GameData.GatherKindOf(g.Key)))
             plan.Gathering.Add(new GatherLine(id, qty, GameData.GatherKindOf(id)));
         return plan;
@@ -164,8 +167,8 @@ public sealed class Planner
             };
 
         var wantsHq = WantsHq(m);
-        int? unit = GameData.IsTradable(m.ItemId) ? price(m.ItemId)?.Cheapest(wantsHq) : null;
-        int? buyCost = unit * needed;
+        var purchase = GameData.IsTradable(m.ItemId) ? price(m.ItemId)?.Buy(needed, wantsHq) : null;
+        int? buyCost = purchase?.Cost;
 
         if (m.IsProvisioning)
         {
@@ -175,8 +178,8 @@ public sealed class Planner
             if (buyCost != null && (buyCost <= config.CheapBuyThreshold || !canGather))
             {
                 verdict = Verdict.Buy;
-                why = canGather ? $"Cheap: {buyCost:N0} gil or less than gathering it is worth your time." : "You can't gather it.";
-                steps.Add(new Step(StepKind.Buy, m.ItemId, needed, unit));
+                why = canGather ? $"Cheap: {buyCost:N0} gil is less than gathering it is worth your time." : "You can't gather it.";
+                AddBuy(steps, m.ItemId, purchase!);
             }
             else if (canGather)
             {
@@ -230,7 +233,7 @@ public sealed class Planner
             why2 = !canCraft
                 ? recipe == null ? "There's no recipe for it." : $"You need {GameData.JobAbbreviation(m.ClassJobId)} level {recipe.Level} to craft it."
                 : craftCost == null ? "Some materials have no price; buying is the sure option." : $"Cheaper than the materials ({craftCost:N0}).";
-            steps.Add(new Step(StepKind.Buy, m.ItemId, needed, unit));
+            AddBuy(steps, m.ItemId, purchase!);
         }
         else
         {
@@ -243,6 +246,16 @@ public sealed class Planner
             Mission = m, Held = nq + hq, HeldHq = hq, Needed = needed, JobLevel = jobLevel, Recipe = recipe,
             BuyCost = buyCost, CraftCost = craftCost, CanCraft = canCraft, Verdict = v2, Why = why2, Steps = steps,
         };
+    }
+
+    /// <summary>
+    /// Adds a Buy step. Listings are bought whole, so any spare from a stack goes back into the pool for the
+    /// missions planned after this one.
+    /// </summary>
+    private void AddBuy(List<Step> steps, uint itemId, Purchase purchase)
+    {
+        steps.Add(new Step(StepKind.Buy, itemId, purchase.Needed, purchase));
+        if (purchase.Spare > 0) pool[itemId] = Available(itemId) + purchase.Spare;
     }
 
     /// <summary>Gil to buy what's missing for <paramref name="crafts"/> crafts, adding steps. Null if a price is unknown.</summary>
@@ -266,8 +279,8 @@ public sealed class Planner
         var missing = quantity - use;
         if (missing <= 0) return 0;
 
-        int? unit = GameData.IsTradable(itemId) ? price(itemId)?.Cheapest(false) : null;
-        int? buyCost = unit * missing;
+        var purchase = GameData.IsTradable(itemId) ? price(itemId)?.Buy(missing, false) : null;
+        int? buyCost = purchase?.Cost;
 
         // Try crafting it on a copy of the pool, and keep that only if it's cheaper.
         var recipe = depth < MaxDepth ? GameData.RecipeYouCanMake(itemId) : null;
@@ -287,10 +300,10 @@ public sealed class Planner
             foreach (var (k, v) in saved) pool[k] = v;
         }
 
-        if (buyCost != null)
+        if (purchase != null)
         {
-            steps.Add(new Step(StepKind.Buy, itemId, missing, unit));
-            return buyCost;
+            AddBuy(steps, itemId, purchase);
+            return purchase.Cost;
         }
         if (YouCanGather(itemId) || GameData.IsCrystal(itemId))
         {
