@@ -102,8 +102,8 @@ public sealed class Planner
     private Dictionary<uint, int> demand = new();
 
     /// <summary>
-    /// Whether each item on the shopping list is bought HQ. One purchase per item, so the first use of an item sets
-    /// it (a mission item wanted HQ that's also another mission's material is bought HQ for both).
+    /// Whether each item on the shopping list is bought HQ. One purchase per item: mission items wanted HQ are set
+    /// up front (and bought HQ for any mission that uses them as a material too); anything else is set by its first use.
     /// </summary>
     private Dictionary<uint, bool> buyHq = new();
 
@@ -148,7 +148,11 @@ public sealed class Planner
     public Plan Build(IEnumerable<Mission> missions)
     {
         var plan = new Plan();
-        foreach (var m in missions.OrderBy(m => m.ClassJobId))
+        var list = missions.OrderBy(m => m.ClassJobId).ToList();
+        // A mission item wanted HQ is bought HQ even if an earlier mission also needs it as a material.
+        foreach (var m in list.Where(m => WantsHq(m, config.PreferHq)))
+            buyHq[m.ItemId] = true;
+        foreach (var m in list)
             plan.Missions.Add(PlanMission(m));
 
         // One purchase per item for everything the missions need.
@@ -179,15 +183,14 @@ public sealed class Planner
         }
         foreach (var (id, qty) in gather.OrderBy(g => GameData.GatherKindOf(g.Key)))
             plan.Gathering.Add(new GatherLine(id, qty, GameData.GatherKindOf(id)));
-        // Materials first, each after the materials it's made from, then the mission items.
-        plan.Crafting.AddRange(MaterialsFirst(crafts.Where(c => !c.ForMission).ToList()));
-        plan.Crafting.AddRange(crafts.Where(c => c.ForMission));
+        // Each craft after the crafts that make its materials, materials before mission items where either works.
+        plan.Crafting.AddRange(MaterialsFirst(crafts.Where(c => !c.ForMission).Concat(crafts.Where(c => c.ForMission)).ToList()));
         return plan;
     }
 
     private static bool WantsHq(Mission m, bool preferHq) => preferHq && !m.IsProvisioning && GameData.CanBeHq(m.ItemId);
 
-    /// <summary>Orders crafts so none comes before a craft that makes one of its materials.</summary>
+    /// <summary>Orders crafts so none comes before a craft that makes one of its materials, otherwise keeping their order.</summary>
     private static List<CraftLine> MaterialsFirst(List<CraftLine> lines)
     {
         var result = new List<CraftLine>();
