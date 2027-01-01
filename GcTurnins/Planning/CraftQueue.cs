@@ -23,6 +23,7 @@ public static class CraftQueue
     private static Phase phase = Phase.Idle;
     private static DateTime phaseSince;
     private static DateTime idleSince;
+    private static string current = "";
 
     public static bool IsRunning => phase != Phase.Idle || queue.Count > 0;
 
@@ -58,7 +59,8 @@ public static class CraftQueue
                     Stop();
                     return;
                 }
-                Status = $"Crafting {GameData.ItemName(recipe.ItemId)} x{crafts}" + (queue.Count > 0 ? $", then {queue.Count} more" : "");
+                current = $"{GameData.ItemName(recipe.ItemId)} x{crafts}";
+                Status = $"Crafting {current}" + (queue.Count > 0 ? $", then {queue.Count} more" : "");
                 phase = Phase.Starting;
                 phaseSince = now;
                 break;
@@ -72,7 +74,9 @@ public static class CraftQueue
                 }
                 else if (now - phaseSince > StartTimeout)
                 {
-                    phase = Phase.Idle; // it never started (nothing to craft with?): move on
+                    // Artisan quietly gives up when the bags lack a material, before it even switches job.
+                    Plugin.Chat.PrintError($"[GC Turn-ins] Artisan didn't start {current}. That usually means a material is missing from your bags.");
+                    phase = Phase.Idle; // move on to the next one
                     if (queue.Count == 0) Status = "";
                 }
                 break;

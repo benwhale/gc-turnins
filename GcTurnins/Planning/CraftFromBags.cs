@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using GcTurnins.Data;
 
 namespace GcTurnins.Planning;
@@ -18,7 +19,8 @@ public static unsafe class CraftFromBags
 
     public sealed record Result(List<(RecipeInfo Recipe, int Crafts)> Crafts, Dictionary<uint, int> Missing);
 
-    public static Result Resolve(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets)
+    /// <param name="reserved">Items other ticked missions will hand in: crafting won't use these up.</param>
+    public static Result Resolve(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets, IReadOnlyDictionary<uint, int>? reserved = null)
     {
         var pool = new Dictionary<uint, int>();
         var order = new List<(RecipeInfo, int)>();
@@ -30,6 +32,7 @@ public static unsafe class CraftFromBags
             {
                 var im = InventoryManager.Instance();
                 n = im == null ? 0 : im->GetInventoryItemCount(itemId, false, false, false) + im->GetInventoryItemCount(itemId, true, false, false);
+                n = Math.Max(0, n - (reserved?.GetValueOrDefault(itemId) ?? 0));
                 pool[itemId] = n;
             }
             return n;
@@ -65,15 +68,35 @@ public static unsafe class CraftFromBags
     }
 
     /// <summary>Resolves, tells you in chat what will be made and what's missing, and starts Artisan.</summary>
-    public static void Start(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets)
+    public static void Start(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets, Plan plan)
     {
-        var r = Resolve(targets);
+        var list_ = targets.ToList();
+        var making = list_.Select(t => t.Recipe.ItemId).ToHashSet();
+        var reserved = new Dictionary<uint, int>();
+        foreach (var mp in plan.Missions)
+            if (mp.Verdict != Verdict.Skipped && !making.Contains(mp.Mission.ItemId))
+                reserved[mp.Mission.ItemId] = reserved.GetValueOrDefault(mp.Mission.ItemId) + (int)mp.Mission.Quantity;
+
+        var r = Resolve(list_, reserved);
         if (r.Crafts.Count == 0) return;
+        var noGearset = r.Crafts.Select(c => c.Recipe.ClassJobId).Distinct().Where(j => !HasGearset(j)).ToList();
+        if (noGearset.Count > 0)
+            Plugin.Chat.PrintError("[GC Turn-ins] Artisan switches job by equipping a saved gear set, and you have none for: "
+                + string.Join(", ", noGearset.Select(GameData.JobName)) + ". Save one in the Gear Set list (Character > Gear Set), or switch yourself.");
         var list = string.Join(", ", r.Crafts.Select(c => $"{GameData.ItemName(c.Recipe.ItemId)} x{c.Crafts}"));
         Plugin.Chat.Print($"[GC Turn-ins] Asking Artisan to craft, in order: {list}.");
         if (r.Missing.Count > 0)
             Plugin.Chat.PrintError("[GC Turn-ins] Missing (buy or gather these, or Artisan will stop): "
                 + string.Join(", ", r.Missing.Select(m => $"{GameData.ItemName(m.Key)} x{m.Value}")) + ".");
         CraftQueue.Start(r.Crafts);
+    }
+
+    private static bool HasGearset(uint classJobId)
+    {
+        var gs = RaptureGearsetModule.Instance();
+        if (gs == null) return true;
+        foreach (ref var e in gs->Entries)
+            if (gs->IsValidGearset(e.Id) && e.ClassJob == classJobId) return true;
+        return false;
     }
 }

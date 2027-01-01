@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
@@ -18,6 +19,9 @@ public static class GameData
 
     public static string ItemName(uint itemId) =>
         Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(itemId, out var item) ? item.Name.ToString() : $"Item #{itemId}";
+
+    public static string JobName(uint classJobId) =>
+        Plugin.DataManager.GetExcelSheet<ClassJob>().TryGetRow(classJobId, out var job) ? job.Abbreviation.ToString() : $"job {classJobId}";
 
     public static uint ItemIcon(uint itemId) =>
         Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(itemId, out var item) ? (uint)item.Icon : 0;
@@ -85,7 +89,7 @@ public static class GameData
                 if (id != 0 && amount > 0) ingredients.Add((id, amount));
             }
             var level = r.RecipeLevelTable.IsValid ? r.RecipeLevelTable.Value.ClassJobLevel : 0;
-            var info = new RecipeInfo(r.RowId, itemId, r.CraftType.RowId + 8, level, r.AmountResult, ingredients.ToArray());
+            var info = new RecipeInfo(r.RowId, itemId, r.CraftType.RowId + 8, level, Math.Max(1, (int)r.AmountResult), ingredients.ToArray());
             if (!result.TryGetValue(itemId, out var list)) result[itemId] = list = new List<RecipeInfo>();
             list.Add(info);
         }
