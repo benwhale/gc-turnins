@@ -166,7 +166,12 @@ public sealed class Planner
             var allHq = p != null && p.Listings.Count > 0 && p.Listings.All(l => l.Hq);
             plan.Shopping.Add(new ShoppingLine(id, qty, p, allHq, YouCanGather(id), listings?.Live == true, listings?.FetchedUtc ?? default));
         }
-        plan.Shopping.Sort((a, b) => (b.Purchase?.Cost ?? 0).CompareTo(a.Purchase?.Cost ?? 0));
+        // By name, so rows stay put while prices come in (sorting by cost made them jump around).
+        plan.Shopping.Sort((a, b) =>
+        {
+            var c = string.Compare(GameData.ItemName(a.ItemId), GameData.ItemName(b.ItemId), StringComparison.CurrentCultureIgnoreCase);
+            return c != 0 ? c : a.ItemId.CompareTo(b.ItemId);
+        });
 
         var gather = new Dictionary<uint, int>();
         var crafts = new List<CraftLine>();

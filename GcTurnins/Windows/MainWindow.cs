@@ -368,9 +368,22 @@ public sealed class MainWindow : Window
         if (skipped > 0)
             ImGui.TextDisabled($"Only for the missions you've ticked ({plan.Missions.Count - skipped} of {plan.Missions.Count}).");
         var toCheck = plan.Shopping.Count(s => !s.Live);
-        if (toCheck > 0)
+        if (toCheck > 0 && BoardCheck.BoardOpen)
+        {
+            var next = BoardCheck.Next(plan.Shopping.Where(s => !s.Live).Select(s => s.ItemId))!.Value;
+            var wait = BoardCheck.Wait;
+            using (ImRaii.Disabled(wait > 0))
+                if (ImGui.Button($"Check next: {GameData.ItemName(next)}###checknext"))
+                    BoardCheck.Request(next);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(wait > 0 ? "Waiting a moment between checks, as the board allows."
+                    : "Ask this market board for the item's listings, same as clicking it in the board's search. The plan redoes itself when they arrive.");
+            ImGui.SameLine();
+            ImGui.TextColored(ImGuiColors.DalamudYellow, $"{toCheck} left to check");
+        }
+        else if (toCheck > 0)
             ImGui.TextColored(ImGuiColors.DalamudYellow,
-                $"At a market board? Open each item marked \"check\" ({toCheck} left) and the plan redoes itself from the board's own listings.");
+                $"At a market board? Open it and press Check next ({toCheck} left): the plan redoes itself from the board's own listings.");
         else
             ImGui.TextColored(ImGuiColors.HealerGreen, "Every item has been checked at the market board.");
 
