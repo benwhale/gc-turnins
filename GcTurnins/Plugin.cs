@@ -203,6 +203,10 @@ public sealed class Plugin : IDalamudPlugin
             if (HasTodaysList(ch) && missions.Count < ch.Missions.Count && SameSupply(ch.Missions, missions))
                 return;
 
+            // Re-reading today's list (the officer's window refreshes often) keeps what you've unticked.
+            if (HasTodaysList(ch))
+                foreach (var m in missions)
+                    m.Skipped = ch.Missions.Exists(o => o.Skipped && o.ClassJobId == m.ClassJobId && o.ItemId == m.ItemId);
             ch.Missions = missions;
             ch.MissionsValidUntilUtc = MissionReader.NextReset(now);
             ch.MissionsSource = source;

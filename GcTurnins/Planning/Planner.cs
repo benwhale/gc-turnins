@@ -153,7 +153,7 @@ public sealed class Planner
         var plan = new Plan();
         var list = missions.OrderBy(m => m.ClassJobId).ToList();
         // A mission item wanted HQ is bought HQ even if an earlier mission also needs it as a material.
-        foreach (var m in list.Where(m => WantsHq(m, config.PreferHq)))
+        foreach (var m in list.Where(m => !m.Skipped && WantsHq(m, config.PreferHq)))
             buyHq[m.ItemId] = true;
         foreach (var m in list)
             plan.Missions.Add(m.Skipped ? Skipped(m) : PlanMission(m));

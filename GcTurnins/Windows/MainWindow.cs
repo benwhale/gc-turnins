@@ -125,6 +125,7 @@ public sealed class MainWindow : Window
     private void DrawMissions(Plan plan)
     {
         var ticked = plan.Missions.Count(p => p.Verdict != Verdict.Skipped);
+        expanded.RemoveWhere(job => !plan.Missions.Any(p => p.Mission.ClassJobId == job && p.Steps.Count > 0));
         if (ImGui.SmallButton("Tick all")) SetSkipped(plan, false);
         ImGui.SameLine();
         if (ImGui.SmallButton("Untick all")) SetSkipped(plan, true);
