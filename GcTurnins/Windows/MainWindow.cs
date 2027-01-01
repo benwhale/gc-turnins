@@ -371,19 +371,16 @@ public sealed class MainWindow : Window
         if (toCheck > 0 && BoardCheck.BoardOpen)
         {
             var next = BoardCheck.Next(plan.Shopping.Where(s => !s.Live).Select(s => s.ItemId))!.Value;
-            var wait = BoardCheck.Wait;
-            using (ImRaii.Disabled(wait > 0))
-                if (ImGui.Button($"Check next: {GameData.ItemName(next)}###checknext"))
-                    BoardCheck.Request(next);
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(wait > 0 ? "Waiting a moment between checks, as the board allows."
-                    : "Ask this market board for the item's listings, same as clicking it in the board's search. The plan redoes itself when they arrive.");
+            if (ImGui.Button($"Check next: {GameData.ItemName(next)}###checknext"))
+                BoardCheck.Pick(next);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Copies the name: paste it into the board's search (Ctrl+V) and open the item. The plan redoes itself from its listings.");
             ImGui.SameLine();
             ImGui.TextColored(ImGuiColors.DalamudYellow, $"{toCheck} left to check");
         }
         else if (toCheck > 0)
             ImGui.TextColored(ImGuiColors.DalamudYellow,
-                $"At a market board? Open it and press Check next ({toCheck} left): the plan redoes itself from the board's own listings.");
+                $"At a market board? Open it and use Check next ({toCheck} left): the plan redoes itself from the board's own listings.");
         else
             ImGui.TextColored(ImGuiColors.HealerGreen, "Every item has been checked at the market board.");
 
