@@ -25,6 +25,13 @@ public class Mission
     /// <summary>You've unticked it: it's left out of the plan, the shopping list and the totals.</summary>
     public bool Skipped { get; set; }
 
+    /// <summary>Handed in: it's gone from the game's list since the day's list was first read.</summary>
+    public bool Done { get; set; }
+
+    /// <summary>Left out of the plan: unticked or handed in.</summary>
+    [Newtonsoft.Json.JsonIgnore]
+    public bool Excluded => Skipped || Done;
+
     public bool IsProvisioning => ClassJobId is >= 16 and <= 18;
 }
 

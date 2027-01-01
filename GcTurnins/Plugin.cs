@@ -136,7 +136,7 @@ public sealed class Plugin : IDalamudPlugin
             }
 
             var scope = PriceScope();
-            var (all, hq) = Planner.ItemsToPrice(ch.Missions, Configuration.PreferHq);
+            var (all, hq) = Planner.ItemsToPrice(ch.Missions.Where(m => !m.Done), Configuration.PreferHq);
             Prices.Request(scope, all, hq, TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
             // What you've looked at on the board in game beats Universalis: it's your world, now, with the board's own tax.
             var worldId = PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0;
@@ -199,11 +199,38 @@ public sealed class Plugin : IDalamudPlugin
             }
             if (missions == null || missions.Count == 0 || Character() is not { } ch) return;
 
-            // A list from the Timers window has no provisioning items unless the officer's copy matched it,
-            // so it doesn't replace a fuller list read today.
             var now = DateTime.UtcNow;
-            if (HasTodaysList(ch) && missions.Count < ch.Missions.Count && SameSupply(ch.Missions, missions))
+            // Later the same day, the game's lists only show what's left: anything on today's list that's missing
+            // from this read has been handed in. The Timers window's read has no provisioning items unless the
+            // officer's copy matched it, so those are only judged when this read has some.
+            if (HasTodaysList(ch) && SameSupply(ch.Missions, missions))
+            {
+                var hasProvisioning = missions.Any(m => m.IsProvisioning);
+                var changed = false;
+                foreach (var old in ch.Missions)
+                {
+                    if (old.IsProvisioning && !hasProvisioning) continue;
+                    // Only ever marked done: a handed-in mission can't come back the same day, and one source might
+                    // still show it after the other has dropped it.
+                    if (!old.Done && !missions.Exists(m => m.ClassJobId == old.ClassJobId && m.ItemId == old.ItemId))
+                    {
+                        old.Done = true;
+                        changed = true;
+                    }
+                }
+                foreach (var m in missions.Where(m => !ch.Missions.Exists(o => o.ClassJobId == m.ClassJobId && o.ItemId == m.ItemId)))
+                {
+                    m.Skipped = Configuration.StartUnticked;
+                    ch.Missions.Add(m);
+                    changed = true;
+                }
+                if (changed)
+                {
+                    Configuration.Save();
+                    lastRefresh = DateTime.MinValue;
+                }
                 return;
+            }
 
             // Re-reading today's list (the officer's window refreshes often) keeps what you've unticked.
             // Missions already on today's list keep their tick; new ones (a new day, or gatherer items that only show

@@ -180,14 +180,22 @@ public sealed class MainWindow : Window
                 ImGui.TableNextRow();
 
                 ImGui.TableNextColumn();
-                var doIt = !skipped;
-                if (ImGui.Checkbox("##tick", ref doIt))
+                if (m.Done)
                 {
-                    m.Skipped = !doIt;
-                    plugin.Configuration.Save();
-                    plugin.Refresh();
+                    ImGui.TextColored(ImGuiColors.HealerGreen, "Done");
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("Handed in: it's gone from the game's list.");
                 }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip(doIt ? "Doing this one. Untick to leave it out." : "Skipping this one. Tick to plan it.");
+                else
+                {
+                    var doIt = !skipped;
+                    if (ImGui.Checkbox("##tick", ref doIt))
+                    {
+                        m.Skipped = !doIt;
+                        plugin.Configuration.Save();
+                        plugin.Refresh();
+                    }
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip(doIt ? "Doing this one. Untick to leave it out." : "Skipping this one. Tick to plan it.");
+                }
 
                 var dim = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey3, skipped);
 
@@ -382,7 +390,7 @@ public sealed class MainWindow : Window
     /// <summary>"99 at 50 (Phoenix)" for each listing, cheapest first.</summary>
     private static string Listings(Purchase p) =>
         string.Join(", ", p.Listings.OrderBy(l => l.PricePerUnit).Select(l => l.World == Price.VendorWorld
-            ? $"{l.Quantity} from an NPC vendor at {l.PricePerUnit:N0} each (e.g. a housing ward's material supplier)"
+            ? $"{l.Quantity} from an NPC vendor at {l.PricePerUnit:N0} each"
             : $"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0}{(l.World == "" ? "" : $" ({l.World})")}"));
 
     private void DrawShopping(Plan plan)
@@ -419,7 +427,7 @@ public sealed class MainWindow : Window
             ImGui.TextColored(ImGuiColors.DalamudYellow,
                 $"At a market board? Open it and use Check next ({toCheck} left): the plan redoes itself from the board's own listings.");
         else
-            ImGui.TextColored(ImGuiColors.HealerGreen, "Every item has been checked at the market board.");
+            ImGui.TextColored(ImGuiColors.HealerGreen, "Every price is checked (at the market board, or a fixed vendor price).");
 
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
         using (var table = ImRaii.Table("shopping", 6, TableFlags, new Vector2(0, height)))

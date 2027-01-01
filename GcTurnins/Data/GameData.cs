@@ -76,9 +76,13 @@ public static class GameData
     {
         var result = new Dictionary<uint, int>();
         var items = Plugin.DataManager.GetExcelSheet<Item>();
+        var shops = Plugin.DataManager.GetExcelSheet<GilShop>();
         foreach (var shop in Plugin.DataManager.GetSubrowExcelSheet<GilShopItem>())
             foreach (var row in shop)
             {
+                // Leave out seasonal shops and stock locked behind a quest or achievement: you may not have them.
+                if (shops.TryGetRow(row.RowId, out var gs) && (gs.FestivalId != 0 || gs.Quest.RowId != 0)) continue;
+                if (row.AchievementRequired.RowId != 0 || row.QuestRequired.Any(q => q.RowId != 0)) continue;
                 var id = row.Item.RowId;
                 if (id == 0 || result.ContainsKey(id) || !items.TryGetRow(id, out var item) || item.PriceMid == 0) continue;
                 result[id] = (int)item.PriceMid;

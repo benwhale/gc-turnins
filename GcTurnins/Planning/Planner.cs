@@ -171,14 +171,16 @@ public sealed class Planner
         var plan = new Plan();
         var list = missions.OrderBy(m => m.ClassJobId).ToList();
         // A mission item wanted HQ is bought HQ even if an earlier mission also needs it as a material.
-        foreach (var m in list.Where(m => !m.Skipped && WantsHq(m, config.PreferHq)))
+        foreach (var m in list.Where(m => !m.Excluded && WantsHq(m, config.PreferHq)))
             buyHq[m.ItemId] = true;
         var plans = new Dictionary<Mission, MissionPlan>();
-        foreach (var m in list.Where(m => !m.Skipped))
+        foreach (var m in list.Where(m => !m.Excluded))
             plans[m] = PlanMission(m);
         // Unticked ones are priced as if added on top of the ticked ones, then undone, so you can see what each
         // would cost before choosing it.
-        foreach (var m in list.Where(m => m.Skipped))
+        foreach (var m in list.Where(m => m.Done))
+            plans[m] = Skipped(m, null);
+        foreach (var m in list.Where(m => m.Skipped && !m.Done))
         {
             var saved = Save();
             if (WantsHq(m, config.PreferHq)) buyHq[m.ItemId] = true;
@@ -264,7 +266,7 @@ public sealed class Planner
         return new MissionPlan
         {
             Mission = m, Held = nq + hq, HeldHq = hq, Needed = Math.Max(0, m.Quantity - nq - hq),
-            JobLevel = GameData.JobLevel(m.ClassJobId), Verdict = Verdict.Skipped, Why = "Unticked: not in the plan.",
+            JobLevel = GameData.JobLevel(m.ClassJobId), Verdict = Verdict.Skipped, Why = m.Done ? "Handed in." : "Unticked: not in the plan.",
             IfTicked = ifTicked,
         };
     }
