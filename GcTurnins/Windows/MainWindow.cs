@@ -64,6 +64,7 @@ public sealed class MainWindow : Window
             var left = ch.MissionsValidUntilUtc - now;
             ImGui.TextDisabled($"From the {ch.MissionsSource}. New list in {(int)left.TotalHours}h {left.Minutes}m.");
         }
+        DrawTopButtons();
 
         if (!ch.Missions.Any(m => m.IsProvisioning))
             ImGui.TextColored(ImGuiColors.DalamudGrey,
@@ -72,19 +73,10 @@ public sealed class MainWindow : Window
         var scope = plugin.PriceScope();
         var where = scope == "" ? "unknown world"
             : plugin.Configuration.PriceScope == PriceScope.DataCenter ? $"every world on {scope}" : $"{scope} only";
-        ImGui.TextDisabled($"Prices: {where}, from Universalis and any item you open at a market board, buying whole listings with tax{(plugin.Prices.IsBusy ? ", updating..." : "")}");
+        using (ImRaii.PushColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]))
+            ImGui.TextWrapped($"Prices: {where}, from Universalis and any item you open at a market board, buying whole listings with tax{(plugin.Prices.IsBusy ? ", updating..." : "")}");
         if (plugin.Prices.LastError is { } err)
             ImGui.TextColored(ImGuiColors.DalamudRed, err);
-
-        ImGui.SameLine(ImGui.GetContentRegionAvail().X - 120);
-        if (ImGui.SmallButton("Refresh prices"))
-        {
-            plugin.Prices.Clear();
-            plugin.Live.Clear();
-            plugin.Refresh();
-        }
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Settings")) plugin.ConfigWindow.Toggle();
 
         if (CraftQueue.IsRunning)
         {
@@ -93,6 +85,32 @@ public sealed class MainWindow : Window
             if (ImGui.SmallButton("Stop after this")) CraftQueue.Stop();
         }
         ImGui.Spacing();
+    }
+
+    /// <summary>Refresh prices and Settings, right-aligned on the line above, so they never cover text or run off the edge.</summary>
+    private void DrawTopButtons()
+    {
+        var style = ImGui.GetStyle();
+        var width = ImGui.CalcTextSize("Refresh prices").X + ImGui.CalcTextSize("Settings").X
+                    + style.FramePadding.X * 4 + style.ItemSpacing.X;
+        var right = ImGui.GetWindowContentRegionMax().X;
+        var start = ImGui.GetCursorPosX();
+        ImGui.SameLine();
+        if (ImGui.GetCursorPosX() + width > right)
+        {
+            ImGui.NewLine(); // too narrow to share the line
+            ImGui.SetCursorPosX(Math.Max(start, right - width));
+        }
+        else
+            ImGui.SetCursorPosX(right - width);
+        if (ImGui.SmallButton("Refresh prices"))
+        {
+            plugin.Prices.Clear();
+            plugin.Live.Clear();
+            plugin.Refresh();
+        }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Settings")) plugin.ConfigWindow.Toggle();
     }
 
     private static Vector4 VerdictColour(Verdict v) => v switch
