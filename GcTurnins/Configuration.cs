@@ -22,6 +22,9 @@ public class Configuration : IPluginConfiguration
     /// <summary>Count HQ items as the ones to hand in, and price HQ when buying a finished supply item.</summary>
     public bool PreferHq { get; set; } = true;
 
+    /// <summary>Each day's new list starts with nothing ticked, for picking just a few.</summary>
+    public bool StartUnticked { get; set; }
+
     /// <summary>Count items in retainers and the saddlebag (remembered from the last time you opened them).</summary>
     public bool CountRetainers { get; set; } = true;
 

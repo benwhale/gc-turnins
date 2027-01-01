@@ -136,7 +136,7 @@ public sealed class Plugin : IDalamudPlugin
             }
 
             var scope = PriceScope();
-            var (all, hq) = Planner.ItemsToPrice(ch.Missions.Where(m => !m.Skipped), Configuration.PreferHq);
+            var (all, hq) = Planner.ItemsToPrice(ch.Missions, Configuration.PreferHq);
             Prices.Request(scope, all, hq, TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
             // What you've looked at on the board in game beats Universalis: it's your world, now, with the board's own tax.
             var worldId = PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0;
@@ -204,9 +204,14 @@ public sealed class Plugin : IDalamudPlugin
                 return;
 
             // Re-reading today's list (the officer's window refreshes often) keeps what you've unticked.
-            if (HasTodaysList(ch))
-                foreach (var m in missions)
-                    m.Skipped = ch.Missions.Exists(o => o.Skipped && o.ClassJobId == m.ClassJobId && o.ItemId == m.ItemId);
+            // Missions already on today's list keep their tick; new ones (a new day, or gatherer items that only show
+            // at the officer) start ticked, or unticked if you've asked for that.
+            var today = HasTodaysList(ch);
+            foreach (var m in missions)
+            {
+                var old = today ? ch.Missions.Find(o => o.ClassJobId == m.ClassJobId && o.ItemId == m.ItemId) : null;
+                m.Skipped = old?.Skipped ?? Configuration.StartUnticked;
+            }
             ch.Missions = missions;
             ch.MissionsValidUntilUtc = MissionReader.NextReset(now);
             ch.MissionsSource = source;

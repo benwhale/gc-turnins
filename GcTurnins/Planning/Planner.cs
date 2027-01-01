@@ -45,6 +45,9 @@ public sealed class MissionPlan
     public Verdict Verdict { get; init; }
     public string Why { get; init; } = "";
 
+    /// <summary>For an unticked mission: what it would add if you ticked it (planned after the ticked ones).</summary>
+    public MissionPlan? IfTicked { get; init; }
+
     /// <summary>The steps for the chosen route, materials included.</summary>
     public List<Step> Steps { get; init; } = new();
 
@@ -155,8 +158,20 @@ public sealed class Planner
         // A mission item wanted HQ is bought HQ even if an earlier mission also needs it as a material.
         foreach (var m in list.Where(m => !m.Skipped && WantsHq(m, config.PreferHq)))
             buyHq[m.ItemId] = true;
-        foreach (var m in list)
-            plan.Missions.Add(m.Skipped ? Skipped(m) : PlanMission(m));
+        var plans = new Dictionary<Mission, MissionPlan>();
+        foreach (var m in list.Where(m => !m.Skipped))
+            plans[m] = PlanMission(m);
+        // Unticked ones are priced as if added on top of the ticked ones, then undone, so you can see what each
+        // would cost before choosing it.
+        foreach (var m in list.Where(m => m.Skipped))
+        {
+            var saved = Save();
+            if (WantsHq(m, config.PreferHq)) buyHq[m.ItemId] = true;
+            var trial = PlanMission(m);
+            Restore(saved);
+            plans[m] = Skipped(m, trial);
+        }
+        foreach (var m in list) plan.Missions.Add(plans[m]);
 
         // One purchase per item for everything the missions need.
         foreach (var (id, qty) in demand.Where(d => d.Value > 0))
@@ -199,13 +214,14 @@ public sealed class Planner
 
     private static bool WantsHq(Mission m, bool preferHq) => preferHq && !m.IsProvisioning && GameData.CanBeHq(m.ItemId);
 
-    private MissionPlan Skipped(Mission m)
+    private MissionPlan Skipped(Mission m, MissionPlan? ifTicked)
     {
         var (nq, hq) = Holdings.Count(m.ItemId, ch, config.CountRetainers);
         return new MissionPlan
         {
             Mission = m, Held = nq + hq, HeldHq = hq, Needed = Math.Max(0, m.Quantity - nq - hq),
             JobLevel = GameData.JobLevel(m.ClassJobId), Verdict = Verdict.Skipped, Why = "Unticked: not in the plan.",
+            IfTicked = ifTicked,
         };
     }
 

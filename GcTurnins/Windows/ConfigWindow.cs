@@ -47,6 +47,14 @@ public sealed class ConfigWindow : Window
         }
         ImGui.TextDisabled("HQ turn-ins give double seals and exp.");
 
+        var unticked = c.StartUnticked;
+        if (ImGui.Checkbox("Start each day with no missions ticked", ref unticked))
+        {
+            c.StartUnticked = unticked;
+            changed = true;
+        }
+        ImGui.TextDisabled("For when you only do a few: tick the ones you want.");
+
         var retainers = c.CountRetainers;
         if (ImGui.Checkbox("Count items in retainers and the saddlebag", ref retainers))
         {

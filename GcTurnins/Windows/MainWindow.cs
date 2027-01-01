@@ -136,7 +136,7 @@ public sealed class MainWindow : Window
             else foreach (var p in plan.Missions.Where(p => p.Steps.Count > 0)) expanded.Add(p.Mission.ClassJobId);
         }
         ImGui.SameLine();
-        ImGui.TextDisabled($"Doing {ticked} of {plan.Missions.Count}. Untick the ones you're skipping; click an item to see what to buy for it.");
+        ImGui.TextDisabled($"Doing {ticked} of {plan.Missions.Count}. Tick the ones you want; unticked ones show what they'd add. Click an item to see what to buy for it.");
 
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
         using (var table = ImRaii.Table("missions", 8, TableFlags, new Vector2(0, height)))
@@ -158,6 +158,7 @@ public sealed class MainWindow : Window
                 using var id = ImRaii.PushId((int)p.Mission.ClassJobId);
                 var m = p.Mission;
                 var skipped = p.Verdict == Verdict.Skipped;
+                var q = skipped ? p.IfTicked ?? p : p; // unticked rows still show what they'd cost, greyed
                 ImGui.TableNextRow();
 
                 ImGui.TableNextColumn();
@@ -204,28 +205,37 @@ public sealed class MainWindow : Window
                 if (p.HeldHq > 0 && ImGui.IsItemHovered()) ImGui.SetTooltip($"{p.HeldHq} HQ");
 
                 ImGui.TableNextColumn();
-                if (p.Needed > 0 && !skipped)
+                if (q.Needed > 0)
                 {
-                    ImGui.TextUnformatted(Gil(p.BuyCost) + (p.BuyIsNq ? " NQ" : ""));
-                    if (p.BuyIsNq && ImGui.IsItemHovered()) ImGui.SetTooltip("Not enough HQ is listed, so this is the price for NQ.");
+                    ImGui.TextUnformatted(Gil(q.BuyCost) + (q.BuyIsNq ? " NQ" : ""));
+                    if (q.BuyIsNq && ImGui.IsItemHovered()) ImGui.SetTooltip("Not enough HQ is listed, so this is the price for NQ.");
                 }
 
                 ImGui.TableNextColumn();
-                if (p.Needed > 0 && p.CanCraft && !skipped)
+                if (q.Needed > 0 && q.CanCraft)
                 {
-                    ImGui.TextUnformatted(Gil(p.CraftCost));
-                    if (p.SubCrafts > 0)
+                    ImGui.TextUnformatted(Gil(q.CraftCost));
+                    if (q.SubCrafts > 0)
                     {
                         ImGui.SameLine(0, 2);
-                        ImGui.TextColored(ImGuiColors.TankBlue, $"+{p.SubCrafts}");
+                        ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : ImGuiColors.TankBlue, $"+{q.SubCrafts}");
                         if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip($"Includes making {p.SubCrafts} of the materials yourself, where that's cheaper than buying them. Click the item to see them.");
+                            ImGui.SetTooltip($"Includes making {q.SubCrafts} of the materials yourself, where that's cheaper than buying them. Click the item to see them.");
                     }
                 }
 
                 ImGui.TableNextColumn();
-                ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : VerdictColour(p.Verdict), VerdictText(p));
-                if (ImGui.IsItemHovered()) DrawPlanTooltip(p);
+                if (skipped && p.IfTicked is { } t)
+                {
+                    ImGui.TextColored(ImGuiColors.DalamudGrey3, $"Would {VerdictText(t).ToLowerInvariant()}" + (t.Cost is > 0 ? $", +{Gil(t.Cost)}" : ""));
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Unticked. Tick it to add it: this is what it would add on top of the ones you've ticked.");
+                }
+                else
+                {
+                    ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : VerdictColour(p.Verdict), VerdictText(p));
+                    if (ImGui.IsItemHovered()) DrawPlanTooltip(p);
+                }
 
                 ImGui.TableNextColumn();
                 if (!skipped) DrawActions(p);
