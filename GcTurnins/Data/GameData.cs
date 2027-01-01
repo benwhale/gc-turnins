@@ -63,6 +63,29 @@ public static class GameData
     public static RecipeInfo? RecipeYouCanMake(uint itemId) =>
         RecipesFor(itemId).Where(r => JobLevel(r.ClassJobId) >= r.Level).OrderBy(r => r.Level).FirstOrDefault();
 
+    private static Dictionary<uint, int>? vendorPrices;
+
+    /// <summary>
+    /// Gil each if an NPC shop sells it (any gil shop: city vendors, the housing wards' material suppliers and
+    /// merchants), else null. Vendors never run out, so this is a flat price for any amount.
+    /// </summary>
+    public static int? VendorPrice(uint itemId) =>
+        (vendorPrices ??= BuildVendorPrices()).TryGetValue(itemId, out var p) ? p : null;
+
+    private static Dictionary<uint, int> BuildVendorPrices()
+    {
+        var result = new Dictionary<uint, int>();
+        var items = Plugin.DataManager.GetExcelSheet<Item>();
+        foreach (var shop in Plugin.DataManager.GetSubrowExcelSheet<GilShopItem>())
+            foreach (var row in shop)
+            {
+                var id = row.Item.RowId;
+                if (id == 0 || result.ContainsKey(id) || !items.TryGetRow(id, out var item) || item.PriceMid == 0) continue;
+                result[id] = (int)item.PriceMid;
+            }
+        return result;
+    }
+
     public static GatherKind GatherKindOf(uint itemId) =>
         (gatherable ??= BuildGatherable()).GetValueOrDefault(itemId);
 

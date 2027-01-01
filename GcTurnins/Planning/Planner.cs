@@ -194,7 +194,9 @@ public sealed class Planner
             var listings = price(id);
             var p = listings?.Buy(qty, buyHq.GetValueOrDefault(id));
             var allHq = p != null && p.Listings.Count > 0 && p.Listings.All(l => l.Hq);
-            plan.Shopping.Add(new ShoppingLine(id, qty, p, allHq, YouCanGather(id), listings?.Live == true, listings?.FetchedUtc ?? default));
+            // A vendor buy needs no check at the board: its price is fixed.
+            var fromVendor = p != null && p.Listings.Count > 0 && p.Listings.All(l => l.World == Price.VendorWorld);
+            plan.Shopping.Add(new ShoppingLine(id, qty, p, allHq, YouCanGather(id), listings?.Live == true || fromVendor, listings?.FetchedUtc ?? default));
         }
         // By name, so rows stay put while prices come in (sorting by cost made them jump around).
         plan.Shopping.Sort((a, b) =>
@@ -343,7 +345,7 @@ public sealed class Planner
     private int? Quote(uint itemId, int quantity, bool hq, out bool usedHq)
     {
         usedHq = false;
-        if (!GameData.IsMarketable(itemId) || price(itemId) is not { } p) return null;
+        if (price(itemId) is not { } p || (!GameData.IsMarketable(itemId) && p.VendorEach == null)) return null;
         hq = buyHq.TryGetValue(itemId, out var set) ? set : hq;
         var before = demand.GetValueOrDefault(itemId);
         var now = p.Buy(before, hq);

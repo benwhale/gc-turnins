@@ -145,7 +145,9 @@ public sealed class Plugin : IDalamudPlugin
             Plan = new Planner(Configuration, ch, id =>
             {
                 var universalis = Prices.Get(scope, id);
-                return Live.Get(id, worldId, dc ? universalis : null) ?? universalis;
+                var p = Live.Get(id, worldId, dc ? universalis : null) ?? universalis;
+                // An NPC shop (city vendors, housing material suppliers) can beat the board, or be the only source.
+                return GameData.VendorPrice(id) is { } each ? (p ?? new Price([], DateTime.UtcNow)) with { VendorEach = each } : p;
             }).Build(ch.Missions);
         }
         catch (Exception ex)

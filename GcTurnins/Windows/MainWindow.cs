@@ -381,8 +381,9 @@ public sealed class MainWindow : Window
 
     /// <summary>"99 at 50 (Phoenix)" for each listing, cheapest first.</summary>
     private static string Listings(Purchase p) =>
-        string.Join(", ", p.Listings.OrderBy(l => l.PricePerUnit).Select(l =>
-            $"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0}{(l.World == "" ? "" : $" ({l.World})")}"));
+        string.Join(", ", p.Listings.OrderBy(l => l.PricePerUnit).Select(l => l.World == Price.VendorWorld
+            ? $"{l.Quantity} from an NPC vendor at {l.PricePerUnit:N0} each (e.g. a housing ward's material supplier)"
+            : $"{l.Quantity}{(l.Hq ? " HQ" : "")} at {l.PricePerUnit:N0}{(l.World == "" ? "" : $" ({l.World})")}"));
 
     private void DrawShopping(Plan plan)
     {
@@ -455,7 +456,9 @@ public sealed class MainWindow : Window
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(Gil(s.Purchase?.Cost));
                 ImGui.TableNextColumn();
-                if (s.Live)
+                if (s.Purchase is { Listings.Count: > 0 } vp && vp.Listings.All(l => l.World == Price.VendorWorld))
+                    ImGui.TextColored(ImGuiColors.HealerGreen, "vendor");
+                else if (s.Live)
                 {
                     var ago = Math.Max(0, (int)(DateTime.UtcNow - s.PricedUtc).TotalMinutes);
                     ImGui.TextColored(ImGuiColors.HealerGreen, ago == 0 ? "board, now" : $"board, {ago}m ago");

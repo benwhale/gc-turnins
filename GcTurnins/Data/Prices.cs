@@ -27,6 +27,11 @@ public sealed record Purchase(int Needed, int Bought, int Cost, IReadOnlyList<Li
 /// <param name="Live">Read from the market board in game, not Universalis.</param>
 public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc, bool Live = false)
 {
+    /// <summary>Gil each from an NPC shop, if one sells it. Vendors sell any amount, NQ, with no tax.</summary>
+    public int? VendorEach { get; init; }
+
+    public const string VendorWorld = "vendor";
+
     /// <summary>The market board adds up to 5% tax on top of the listed price, depending on the city and the week.</summary>
     public const double Tax = 0.05;
 
@@ -46,7 +51,12 @@ public sealed record Price(IReadOnlyList<Listing> Listings, DateTime FetchedUtc,
             var hq = Listings.Where(l => l.Hq).ToList();
             if (hq.Sum(l => l.Quantity) >= quantity) return Cheapest(hq, quantity);
         }
-        return Cheapest(Listings, quantity);
+        var market = Cheapest(Listings, quantity);
+        if (VendorEach is not { } each) return market;
+        var vendorCost = (long)each * quantity;
+        if (market != null && market.Cost <= vendorCost) return market;
+        return new Purchase(quantity, quantity, (int)Math.Min(int.MaxValue, vendorCost),
+            [new Listing(each, quantity, false, VendorWorld, TotalTax: 0)]);
     }
 
     /// <summary>
