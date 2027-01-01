@@ -206,13 +206,21 @@ public sealed class Plugin : IDalamudPlugin
             if (HasTodaysList(ch) && SameSupply(ch.Missions, missions))
             {
                 var hasProvisioning = missions.Any(m => m.IsProvisioning);
+                var hasSupply = missions.Any(m => !m.IsProvisioning);
                 var changed = false;
                 foreach (var old in ch.Missions)
                 {
-                    if (old.IsProvisioning && !hasProvisioning) continue;
-                    // Only ever marked done: a handed-in mission can't come back the same day, and one source might
-                    // still show it after the other has dropped it.
-                    if (!old.Done && !missions.Exists(m => m.ClassJobId == old.ClassJobId && m.ItemId == old.ItemId))
+                    // Fill in seals and exp a Timers read didn't have.
+                    if (missions.Find(m => m.ClassJobId == old.ClassJobId && m.ItemId == old.ItemId) is { } fresh)
+                    {
+                        if (fresh.Seals > 0 && old.Seals != fresh.Seals) { old.Seals = fresh.Seals; changed = true; }
+                        if (fresh.Exp > 0 && old.Exp != fresh.Exp) { old.Exp = fresh.Exp; changed = true; }
+                        continue;
+                    }
+                    if (old.IsProvisioning ? !hasProvisioning : !hasSupply) continue;
+                    // Only ever marked done here (right-click the row to undo): a handed-in mission can't come back the
+                    // same day, and one source might still show it after the other has dropped it.
+                    if (!old.Done && !old.DoneOverridden)
                     {
                         old.Done = true;
                         changed = true;
@@ -271,6 +279,8 @@ public sealed class Plugin : IDalamudPlugin
             case "dump":
                 var addon = GameGui.GetAddonByName(TimersAddon);
                 MissionReader.Dump((AtkUnitBase*)addon.Address);
+                foreach (var m in MissionReader.FromAgent() ?? [])
+                    Log.Info($"Officer's list: job {m.ClassJobId} item {m.ItemId} x{m.Quantity} seals {m.Seals}");
                 Chat.Print("[GC Turn-ins] Wrote the Timers window's values to the log (/xllog).");
                 break;
             default:

@@ -128,7 +128,7 @@ public sealed class MainWindow : Window
         Verdict.Craft => "Craft",
         Verdict.Gather => "Gather",
         Verdict.Buy => p.Mission.IsProvisioning && p.CanGather ? "Buy (cheap)" : "Buy",
-        Verdict.Skipped => "Skipped",
+        Verdict.Skipped => p.Mission.Done ? "Handed in" : "Skipped",
         _ => "No route",
     };
 
@@ -143,6 +143,7 @@ public sealed class MainWindow : Window
     private void DrawMissions(Plan plan)
     {
         var ticked = plan.Missions.Count(p => p.Verdict != Verdict.Skipped);
+        var open_ = plan.Missions.Count(p => !p.Mission.Done);
         expanded.RemoveWhere(job => !plan.Missions.Any(p => p.Mission.ClassJobId == job && p.Steps.Count > 0));
         if (ImGui.SmallButton("Tick all")) SetSkipped(plan, false);
         ImGui.SameLine();
@@ -154,7 +155,7 @@ public sealed class MainWindow : Window
             else foreach (var p in plan.Missions.Where(p => p.Steps.Count > 0)) expanded.Add(p.Mission.ClassJobId);
         }
         ImGui.SameLine();
-        ImGui.TextDisabled($"Doing {ticked} of {plan.Missions.Count}. Tick the ones you want; unticked ones show what they'd add. Click an item to see what to buy for it.");
+        ImGui.TextDisabled($"Doing {ticked} of {open_}{(open_ < plan.Missions.Count ? $" left ({plan.Missions.Count - open_} handed in)" : "")}. Tick the ones you want; unticked ones show what they'd add. Click an item to see what to buy for it.");
 
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
         using (var table = ImRaii.Table("missions", 8, TableFlags, new Vector2(0, height)))
@@ -183,7 +184,7 @@ public sealed class MainWindow : Window
                 if (m.Done)
                 {
                     ImGui.TextColored(ImGuiColors.HealerGreen, "Done");
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("Handed in: it's gone from the game's list.");
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("Handed in: it's gone from the game's list. Right-click if it isn't.");
                 }
                 else
                 {
@@ -194,8 +195,17 @@ public sealed class MainWindow : Window
                         plugin.Configuration.Save();
                         plugin.Refresh();
                     }
-                    if (ImGui.IsItemHovered()) ImGui.SetTooltip(doIt ? "Doing this one. Untick to leave it out." : "Skipping this one. Tick to plan it.");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip((doIt ? "Doing this one. Untick to leave it out." : "Skipping this one. Tick to plan it.") + " Right-click to mark it handed in.");
                 }
+                using (var popup = ImRaii.ContextPopupItem("donemenu"))
+                    if (popup.Success && ImGui.Selectable(m.Done ? "Not handed in yet" : "Mark as handed in"))
+                    {
+                        m.Done = !m.Done;
+                        m.DoneOverridden = !m.Done;
+                        plugin.Configuration.Save();
+                        plugin.Refresh();
+                    }
 
                 var dim = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey3, skipped);
 
@@ -227,18 +237,18 @@ public sealed class MainWindow : Window
 
                 ImGui.TableNextColumn();
                 var haveColour = p.Held >= m.Quantity ? ImGuiColors.HealerGreen : ImGuiColors.DalamudWhite;
-                ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : haveColour, $"{p.Held}/{m.Quantity}");
+                if (!m.Done) ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : haveColour, $"{p.Held}/{m.Quantity}");
                 if (p.HeldHq > 0 && ImGui.IsItemHovered()) ImGui.SetTooltip($"{p.HeldHq} HQ");
 
                 ImGui.TableNextColumn();
-                if (q.Needed > 0)
+                if (q.Needed > 0 && !m.Done)
                 {
                     ImGui.TextUnformatted(Gil(q.BuyCost) + (q.BuyIsNq ? " NQ" : ""));
                     if (q.BuyIsNq && ImGui.IsItemHovered()) ImGui.SetTooltip("Not enough HQ is listed, so this is the price for NQ.");
                 }
 
                 ImGui.TableNextColumn();
-                if (q.Needed > 0 && q.CanCraft)
+                if (q.Needed > 0 && q.CanCraft && !m.Done)
                 {
                     ImGui.TextUnformatted(Gil(q.CraftCost));
                     if (q.SubCrafts > 0)
@@ -409,9 +419,10 @@ public sealed class MainWindow : Window
             return;
         }
 
-        var skipped = plan.Missions.Count(p => p.Verdict == Verdict.Skipped);
+        var open = plan.Missions.Count(p => !p.Mission.Done);
+        var skipped = plan.Missions.Count(p => p.Mission.Skipped && !p.Mission.Done);
         if (skipped > 0)
-            ImGui.TextDisabled($"Only for the missions you've ticked ({plan.Missions.Count - skipped} of {plan.Missions.Count}).");
+            ImGui.TextDisabled($"Only for the missions you've ticked ({open - skipped} of the {open} left).");
         var toCheck = plan.Shopping.Count(s => !s.Live);
         if (toCheck > 0 && BoardCheck.BoardOpen)
         {

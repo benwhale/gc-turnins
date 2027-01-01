@@ -28,6 +28,9 @@ public class Mission
     /// <summary>Handed in: it's gone from the game's list since the day's list was first read.</summary>
     public bool Done { get; set; }
 
+    /// <summary>You marked it not handed in: reads of the game's list won't mark it done again today.</summary>
+    public bool DoneOverridden { get; set; }
+
     /// <summary>Left out of the plan: unticked or handed in.</summary>
     [Newtonsoft.Json.JsonIgnore]
     public bool Excluded => Skipped || Done;
