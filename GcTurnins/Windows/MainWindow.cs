@@ -325,7 +325,7 @@ public sealed class MainWindow : Window
         {
             var crafts = (int)Math.Ceiling(p.Needed / (double)p.Recipe.Yield);
             using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
-                if (ImGui.SmallButton("Craft")) CraftFromBags.Start([(p.Recipe, crafts)], plugin.Plan!, plugin.Character());
+                if (ImGui.SmallButton("Craft")) CraftFromBags.Start([(p.Recipe, crafts)], plugin.Plan!, StorageFor());
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip(!Handoff.ArtisanLoaded ? "Needs Artisan."
                     : "Ask Artisan to make it. Any material you're short of that you can craft is made first, from what's in your bags. "
@@ -437,6 +437,8 @@ public sealed class MainWindow : Window
         ImGui.TextUnformatted($"Total: {plan.ShoppingTotal:N0} gil with tax. Listings are bought whole: each shows how many, at what price each.");
     }
 
+    private CharacterData? StorageFor() => plugin.Configuration.CountRetainers ? plugin.Character() : null;
+
     private void DrawCrafting(Plan plan)
     {
         if (plan.Crafting.Count == 0)
@@ -447,7 +449,7 @@ public sealed class MainWindow : Window
 
         using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
             if (ImGui.Button("Craft everything with Artisan"))
-                CraftFromBags.Start(plan.Crafting.Where(c => c.ForMission).Select(c => (c.Recipe, c.Crafts)), plan, plugin.Character());
+                CraftFromBags.Start(plan.Crafting.Where(c => c.ForMission).Select(c => (c.Recipe, c.Crafts)), plan, StorageFor());
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip(Handoff.ArtisanLoaded
                 ? "Makes every mission item, crafting any material you're short of first, from what's in your bags. Buy and gather the rest first."
@@ -459,7 +461,7 @@ public sealed class MainWindow : Window
         {
             using var id = ImRaii.PushId(i++);
             using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
-                if (ImGui.SmallButton("Craft")) CraftFromBags.Start([(c.Recipe, c.Crafts)], plan, plugin.Character());
+                if (ImGui.SmallButton("Craft")) CraftFromBags.Start([(c.Recipe, c.Crafts)], plan, StorageFor());
             ImGui.SameLine();
             if (ImGui.SmallButton("Recipe")) Handoff.OpenRecipe(c.Recipe);
             ImGui.SameLine();

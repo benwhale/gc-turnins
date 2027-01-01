@@ -68,6 +68,7 @@ public static unsafe class CraftFromBags
     }
 
     /// <summary>Resolves, tells you in chat what will be made and what's missing, and starts Artisan.</summary>
+    /// <param name="ch">Pass null when retainers and saddlebag aren't counted.</param>
     public static void Start(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets, Plan plan, CharacterData? ch)
     {
         var list_ = targets.ToList();
@@ -86,9 +87,9 @@ public static unsafe class CraftFromBags
         var reserved = new Dictionary<uint, int>();
         foreach (var (id, q) in taken)
         {
+            // Everywhere it counts (armoury, plus retainers and saddlebag when that's turned on) minus the bags.
             var (anq, ahq) = Holdings.Count(id, ch, true);
-            var (bnq, bhq) = Holdings.Count(id, ch, false);
-            var fromBags = Math.Max(0, q - (anq + ahq - bnq - bhq));
+            var fromBags = Math.Max(0, q - (anq + ahq - BagCount(id)));
             if (fromBags > 0) reserved[id] = fromBags;
         }
 
@@ -104,6 +105,12 @@ public static unsafe class CraftFromBags
             Plugin.Chat.PrintError("[GC Turn-ins] Missing (buy or gather these, or Artisan will stop): "
                 + string.Join(", ", r.Missing.Select(m => $"{GameData.ItemName(m.Key)} x{m.Value}")) + ".");
         CraftQueue.Start(r.Crafts);
+    }
+
+    private static int BagCount(uint itemId)
+    {
+        var im = InventoryManager.Instance();
+        return im == null ? 0 : im->GetInventoryItemCount(itemId, false, false, false) + im->GetInventoryItemCount(itemId, true, false, false);
     }
 
     private static bool HasGearset(uint classJobId)

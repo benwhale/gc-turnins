@@ -9,8 +9,8 @@ namespace GcTurnins.Planning;
 /// <summary>
 /// Hands Artisan a list of crafts one at a time, materials first, waiting for each to finish before starting the next.
 /// Artisan's IPC takes one recipe at a time, so this is what lets one button make the sub-materials and then the item.
-/// If Artisan stops early (say a material is missing), the next craft is still tried and Artisan stops again; Stop
-/// clears the rest.
+/// If a craft makes fewer than asked (Artisan stops quietly when a material is missing), it says so in chat and stops
+/// the rest, since what follows would need it.
 /// </summary>
 public static class CraftQueue
 {
@@ -26,6 +26,7 @@ public static class CraftQueue
     private static string current = "";
     private static uint currentItem;
     private static int countBefore;
+    private static int expected;
 
     public static bool IsRunning => phase != Phase.Idle || queue.Count > 0;
 
@@ -48,7 +49,7 @@ public static class CraftQueue
     private static unsafe int BagCount(uint itemId)
     {
         var im = FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();
-        return im == null ? 0 : im->GetInventoryItemCount(itemId, false, false, false) + im->GetInventoryItemCount(itemId, true, false, false);
+        return im == null ? 0 : im->GetInventoryItemCount(itemId, false, false, true) + im->GetInventoryItemCount(itemId, true, false, true); // crafted gear can land in the armoury
     }
 
     private static void Failed()
@@ -78,6 +79,7 @@ public static class CraftQueue
                 current = $"{GameData.ItemName(recipe.ItemId)} x{crafts}";
                 currentItem = recipe.ItemId;
                 countBefore = BagCount(recipe.ItemId);
+                expected = crafts * recipe.Yield;
                 Status = $"Crafting {current}" + (queue.Count > 0 ? $", then {queue.Count} more" : "");
                 phase = Phase.Starting;
                 phaseSince = now;
@@ -107,8 +109,17 @@ public static class CraftQueue
                 if (idleSince == DateTime.MaxValue) idleSince = now;
                 if (now - idleSince < SettleTime) return;
                 phase = Phase.Idle;
-                if (BagCount(currentItem) <= countBefore)
+                var made = BagCount(currentItem) - countBefore;
+                if (made < expected)
                 {
+                    if (made > 0)
+                    {
+                        var rest = queue.Count;
+                        Stop();
+                        Plugin.Chat.PrintError($"[GC Turn-ins] Artisan only made {made} of {expected} {GameData.ItemName(currentItem)} "
+                            + "(out of materials, or a failed synth)." + (rest > 0 ? $" Stopped the {rest} crafts after it." : ""));
+                        return;
+                    }
                     // Artisan gives up quietly when a material is missing, before it even switches job. Everything
                     // after this in the queue would fail the same way, so stop here and say so.
                     Failed();
