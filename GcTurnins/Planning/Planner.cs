@@ -5,7 +5,7 @@ using GcTurnins.Data;
 
 namespace GcTurnins.Planning;
 
-public enum Verdict { Have, Craft, Gather, Buy, Unknown }
+public enum Verdict { Have, Craft, Gather, Buy, Unknown, Skipped }
 
 public enum StepKind { Use, Buy, Gather, Craft }
 
@@ -13,7 +13,9 @@ public enum StepKind { Use, Buy, Gather, Craft }
 /// <param name="Cost">For a Buy step: the gil this adds to the shopping list. Listings are bought whole, so it can be 0
 /// when an earlier purchase's stack already covers it.</param>
 /// <param name="Hq">For a Buy step: bought from HQ listings.</param>
-public sealed record Step(StepKind Kind, uint ItemId, int Quantity, int? Cost = null, RecipeInfo? Recipe = null, bool Hq = false);
+/// <param name="Depth">0 for the mission's item, 1 for its materials, 2 for their materials, and so on. A Craft step
+/// comes just before the steps for its materials.</param>
+public sealed record Step(StepKind Kind, uint ItemId, int Quantity, int? Cost = null, RecipeInfo? Recipe = null, bool Hq = false, int Depth = 0);
 
 public sealed class MissionPlan
 {
@@ -154,7 +156,7 @@ public sealed class Planner
         foreach (var m in list.Where(m => WantsHq(m, config.PreferHq)))
             buyHq[m.ItemId] = true;
         foreach (var m in list)
-            plan.Missions.Add(PlanMission(m));
+            plan.Missions.Add(m.Skipped ? Skipped(m) : PlanMission(m));
 
         // One purchase per item for everything the missions need.
         foreach (var (id, qty) in demand.Where(d => d.Value > 0))
@@ -191,6 +193,22 @@ public sealed class Planner
     }
 
     private static bool WantsHq(Mission m, bool preferHq) => preferHq && !m.IsProvisioning && GameData.CanBeHq(m.ItemId);
+
+    private MissionPlan Skipped(Mission m)
+    {
+        var (nq, hq) = Holdings.Count(m.ItemId, ch, config.CountRetainers);
+        return new MissionPlan
+        {
+            Mission = m, Held = nq + hq, HeldHq = hq, Needed = Math.Max(0, m.Quantity - nq - hq),
+            JobLevel = GameData.JobLevel(m.ClassJobId), Verdict = Verdict.Skipped, Why = "Unticked: not in the plan.",
+        };
+    }
+
+    /// <summary>A mission's crafts in the order to make them: materials first.</summary>
+    public static List<(RecipeInfo Recipe, int Crafts)> CraftOrder(MissionPlan p) =>
+        MaterialsFirst(p.Steps.Where(s => s.Kind == StepKind.Craft)
+                .Select(s => new CraftLine(s.Recipe!, s.Quantity, s.ItemId == p.Mission.ItemId)).ToList())
+            .Select(c => (c.Recipe, c.Crafts)).ToList();
 
     /// <summary>Orders crafts so none comes before a craft that makes one of its materials, otherwise keeping their order.</summary>
     private static List<CraftLine> MaterialsFirst(List<CraftLine> lines)
@@ -268,12 +286,12 @@ public sealed class Planner
         return Math.Max(0, after.Cost - now.Cost);
     }
 
-    private void AddBuy(List<Step> steps, uint itemId, int quantity, bool hq, int cost)
+    private void AddBuy(List<Step> steps, uint itemId, int quantity, bool hq, int cost, int depth = 0)
     {
         hq = buyHq.TryGetValue(itemId, out var set) ? set : hq;
         buyHq[itemId] = hq;
         demand[itemId] = demand.GetValueOrDefault(itemId) + quantity;
-        steps.Add(new Step(StepKind.Buy, itemId, quantity, cost, Hq: hq));
+        steps.Add(new Step(StepKind.Buy, itemId, quantity, cost, Hq: hq, Depth: depth));
     }
 
     private MissionPlan PlanMission(Mission m)
@@ -335,10 +353,9 @@ public sealed class Planner
         if (canCraft)
         {
             var saved = Save();
-            craftSteps = new List<Step>();
             var crafts = (int)Math.Ceiling(needed / (double)recipe!.Yield);
+            craftSteps = new List<Step> { new(StepKind.Craft, m.ItemId, crafts, Recipe: recipe) };
             craftCost = CostOfIngredients(recipe, crafts, 1, craftSteps);
-            craftSteps.Add(new Step(StepKind.Craft, m.ItemId, crafts, Recipe: recipe));
             Return(m.ItemId, crafts * recipe.Yield - needed);
             afterCraft = Save();
             Restore(saved);
@@ -394,7 +411,7 @@ public sealed class Planner
     private int? CostToGet(uint itemId, int quantity, int depth, List<Step> steps)
     {
         var use = Take(itemId, quantity);
-        if (use > 0) steps.Add(new Step(StepKind.Use, itemId, use));
+        if (use > 0) steps.Add(new Step(StepKind.Use, itemId, use, Depth: depth));
         var missing = quantity - use;
         if (missing <= 0) return 0;
 
@@ -410,8 +427,8 @@ public sealed class Planner
             var craftCost = CostOfIngredients(recipe, crafts, depth + 1, subSteps);
             if (craftCost != null && (buyCost == null || craftCost < buyCost))
             {
+                steps.Add(new Step(StepKind.Craft, itemId, crafts, Recipe: recipe, Depth: depth));
                 steps.AddRange(subSteps);
-                steps.Add(new Step(StepKind.Craft, itemId, crafts, Recipe: recipe));
                 Return(itemId, crafts * recipe.Yield - missing);
                 return craftCost;
             }
@@ -420,12 +437,12 @@ public sealed class Planner
 
         if (buyCost != null)
         {
-            AddBuy(steps, itemId, missing, false, buyCost.Value);
+            AddBuy(steps, itemId, missing, false, buyCost.Value, depth);
             return buyCost;
         }
         if (YouCanGather(itemId) || GameData.IsCrystal(itemId))
         {
-            steps.Add(new Step(StepKind.Gather, itemId, missing));
+            steps.Add(new Step(StepKind.Gather, itemId, missing, Depth: depth));
             return 0;
         }
         return null;

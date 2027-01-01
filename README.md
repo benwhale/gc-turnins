@@ -37,10 +37,11 @@ Type `/gcturnins`.
 
 The list is remembered until it changes, at 20:00 UTC each day.
 
-**Today's missions** has one row per item:
+**Today's missions** has one row per item. Untick the ones you're not doing today, and everything else only counts the ticked ones: the shopping list, the to-craft and to-gather lists, and the totals. Click an item to open up what to do for it, as a tree. Each craft has its materials indented beneath it, and each material says whether you use what you have, buy it (and what that adds to the shopping list), gather it or craft it. At the top is a one-line "To buy for this one" list.
 
 | Column | What it shows |
 | --- | --- |
+| (tick) | Whether you're doing it today |
 | Job | The class the mission is for and your level in it |
 | Item | The item and how many are wanted. A ★ means a bonus item: extra rewards today |
 | Have | How many you hold: bags, armoury chest, and (if turned on) retainers and the saddlebag |

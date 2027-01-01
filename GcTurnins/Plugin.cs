@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Command;
@@ -135,7 +136,7 @@ public sealed class Plugin : IDalamudPlugin
             }
 
             var scope = PriceScope();
-            var (all, hq) = Planner.ItemsToPrice(ch.Missions, Configuration.PreferHq);
+            var (all, hq) = Planner.ItemsToPrice(ch.Missions.Where(m => !m.Skipped), Configuration.PreferHq);
             Prices.Request(scope, all, hq, TimeSpan.FromMinutes(Math.Max(1, Configuration.PriceCacheMinutes)));
             // What you've looked at on the board in game beats Universalis: it's your world, now, with the board's own tax.
             var worldId = PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0;

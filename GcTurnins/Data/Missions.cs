@@ -22,6 +22,9 @@ public class Mission
     public int Seals { get; set; }
     public int Exp { get; set; }
 
+    /// <summary>You've unticked it: it's left out of the plan, the shopping list and the totals.</summary>
+    public bool Skipped { get; set; }
+
     public bool IsProvisioning => ClassJobId is >= 16 and <= 18;
 }
 

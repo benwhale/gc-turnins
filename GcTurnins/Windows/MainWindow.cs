@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
@@ -109,6 +110,7 @@ public sealed class MainWindow : Window
         Verdict.Craft => "Craft",
         Verdict.Gather => "Gather",
         Verdict.Buy => p.Mission.IsProvisioning && p.CanGather ? "Buy (cheap)" : "Buy",
+        Verdict.Skipped => "Skipped",
         _ => "No route",
     };
 
@@ -117,13 +119,30 @@ public sealed class MainWindow : Window
     private const ImGuiTableFlags TableFlags =
         ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY;
 
+    /// <summary>Missions whose steps are shown under their row, by class.</summary>
+    private readonly HashSet<uint> expanded = new();
+
     private void DrawMissions(Plan plan)
     {
+        var ticked = plan.Missions.Count(p => p.Verdict != Verdict.Skipped);
+        if (ImGui.SmallButton("Tick all")) SetSkipped(plan, false);
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Untick all")) SetSkipped(plan, true);
+        ImGui.SameLine();
+        if (ImGui.SmallButton(expanded.Count > 0 ? "Collapse all" : "Expand all"))
+        {
+            if (expanded.Count > 0) expanded.Clear();
+            else foreach (var p in plan.Missions.Where(p => p.Steps.Count > 0)) expanded.Add(p.Mission.ClassJobId);
+        }
+        ImGui.SameLine();
+        ImGui.TextDisabled($"Doing {ticked} of {plan.Missions.Count}. Untick the ones you're skipping; click an item to see what to buy for it.");
+
         var height = ImGui.GetContentRegionAvail().Y - ImGui.GetTextLineHeightWithSpacing() * 2;
-        using (var table = ImRaii.Table("missions", 7, TableFlags, new Vector2(0, height)))
+        using (var table = ImRaii.Table("missions", 8, TableFlags, new Vector2(0, height)))
         {
             if (!table) return;
             ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableSetupColumn("##do");
             ImGui.TableSetupColumn("Job");
             ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Have");
@@ -137,16 +156,40 @@ public sealed class MainWindow : Window
             {
                 using var id = ImRaii.PushId((int)p.Mission.ClassJobId);
                 var m = p.Mission;
+                var skipped = p.Verdict == Verdict.Skipped;
                 ImGui.TableNextRow();
+
+                ImGui.TableNextColumn();
+                var doIt = !skipped;
+                if (ImGui.Checkbox("##tick", ref doIt))
+                {
+                    m.Skipped = !doIt;
+                    plugin.Configuration.Save();
+                    plugin.Refresh();
+                }
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip(doIt ? "Doing this one. Untick to leave it out." : "Skipping this one. Tick to plan it.");
+
+                var dim = ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey3, skipped);
 
                 ImGui.TableNextColumn();
                 var level = p.JobLevel > 0 ? p.JobLevel.ToString() : "locked";
                 ImGui.TextUnformatted($"{GameData.JobAbbreviation(m.ClassJobId)} {level}");
 
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted($"{GameData.ItemName(m.ItemId)} x{m.Quantity}");
-                if (ImGui.IsItemHovered() && m.Seals > 0)
-                    ImGui.SetTooltip($"{m.Seals:N0} seals, {m.Exp:N0} exp each (double for HQ)");
+                var open = expanded.Contains(m.ClassJobId);
+                var hasSteps = p.Steps.Count > 0 && !skipped;
+                var label = $"{(hasSteps ? open ? "v " : "> " : "  ")}{GameData.ItemName(m.ItemId)} x{m.Quantity}";
+                if (ImGui.Selectable(label, false, ImGuiSelectableFlags.None, new Vector2(ImGui.CalcTextSize(label).X, 0)) && hasSteps)
+                {
+                    if (open) expanded.Remove(m.ClassJobId);
+                    else expanded.Add(m.ClassJobId);
+                }
+                if (ImGui.IsItemHovered())
+                {
+                    var tip = hasSteps ? "Click to show or hide what to do for it." : "";
+                    if (m.Seals > 0) tip += (tip == "" ? "" : "\n") + $"{m.Seals:N0} seals, {m.Exp:N0} exp each (double for HQ)";
+                    if (tip != "") ImGui.SetTooltip(tip);
+                }
                 if (m.Bonus)
                 {
                     ImGui.SameLine();
@@ -156,18 +199,18 @@ public sealed class MainWindow : Window
 
                 ImGui.TableNextColumn();
                 var haveColour = p.Held >= m.Quantity ? ImGuiColors.HealerGreen : ImGuiColors.DalamudWhite;
-                ImGui.TextColored(haveColour, $"{p.Held}/{m.Quantity}");
+                ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : haveColour, $"{p.Held}/{m.Quantity}");
                 if (p.HeldHq > 0 && ImGui.IsItemHovered()) ImGui.SetTooltip($"{p.HeldHq} HQ");
 
                 ImGui.TableNextColumn();
-                if (p.Needed > 0)
+                if (p.Needed > 0 && !skipped)
                 {
                     ImGui.TextUnformatted(Gil(p.BuyCost) + (p.BuyIsNq ? " NQ" : ""));
                     if (p.BuyIsNq && ImGui.IsItemHovered()) ImGui.SetTooltip("Not enough HQ is listed, so this is the price for NQ.");
                 }
 
                 ImGui.TableNextColumn();
-                if (p.Needed > 0 && p.CanCraft)
+                if (p.Needed > 0 && p.CanCraft && !skipped)
                 {
                     ImGui.TextUnformatted(Gil(p.CraftCost));
                     if (p.SubCrafts > 0)
@@ -175,23 +218,80 @@ public sealed class MainWindow : Window
                         ImGui.SameLine(0, 2);
                         ImGui.TextColored(ImGuiColors.TankBlue, $"+{p.SubCrafts}");
                         if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip($"Includes making {p.SubCrafts} of the materials yourself, where that's cheaper than buying them. Hover the verdict for the steps.");
+                            ImGui.SetTooltip($"Includes making {p.SubCrafts} of the materials yourself, where that's cheaper than buying them. Click the item to see them.");
                     }
                 }
 
                 ImGui.TableNextColumn();
-                ImGui.TextColored(VerdictColour(p.Verdict), VerdictText(p));
+                ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : VerdictColour(p.Verdict), VerdictText(p));
                 if (ImGui.IsItemHovered()) DrawPlanTooltip(p);
 
                 ImGui.TableNextColumn();
-                DrawActions(p);
+                if (!skipped) DrawActions(p);
+
+                dim.Dispose();
+                if (open && hasSteps) DrawStepRows(p);
             }
         }
 
-        var cost = plan.Missions.Sum(p => p.Cost ?? 0);
-        var seals = plan.Missions.Where(p => p.Mission.Seals > 0).Sum(p => p.Mission.Seals);
+        var doing = plan.Missions.Where(p => p.Verdict != Verdict.Skipped).ToList();
+        var cost = doing.Sum(p => p.Cost ?? 0);
+        var seals = doing.Where(p => p.Mission.Seals > 0).Sum(p => p.Mission.Seals);
         var perSeal = seals > 0 && cost > 0 ? $", about {cost / (double)seals:N1} gil per seal" : "";
-        ImGui.TextUnformatted($"Doing all of it costs about {cost:N0} gil{(seals > 0 ? $" for {seals:N0} seals" : "")}{perSeal}. Hover a verdict for its steps.");
+        ImGui.TextUnformatted($"The ticked missions cost about {cost:N0} gil{(seals > 0 ? $" for {seals:N0} seals" : "")}{perSeal}.");
+    }
+
+    private void SetSkipped(Plan plan, bool skipped)
+    {
+        foreach (var p in plan.Missions) p.Mission.Skipped = skipped;
+        plugin.Configuration.Save();
+        plugin.Refresh();
+    }
+
+    /// <summary>
+    /// The mission's steps as a tree under its row: each craft with its materials indented beneath it, and for
+    /// each material whether you use what you have, buy it (and what that adds to the shopping list), gather or craft it.
+    /// </summary>
+    private static void DrawStepRows(MissionPlan p)
+    {
+        var buys = p.Steps.Where(s => s.Kind == StepKind.Buy).ToList();
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(2);
+        ImGui.TextColored(ImGuiColors.DalamudOrange, buys.Count == 0
+            ? "    Nothing to buy for this one."
+            : $"    To buy for this one: {string.Join(", ", buys.GroupBy(b => b.ItemId).Select(g => $"{GameData.ItemName(g.Key)} x{g.Sum(b => b.Quantity)}"))}");
+
+        var i = 0;
+        foreach (var s in p.Steps)
+        {
+            using var id = ImRaii.PushId($"step{i++}");
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(2);
+            var indent = new string(' ', 4 + s.Depth * 4);
+            var name = GameData.ItemName(s.ItemId);
+            var (text, colour) = s.Kind switch
+            {
+                StepKind.Craft => ($"{indent}Craft {name} x{s.Quantity} ({GameData.JobAbbreviation(s.Recipe!.ClassJobId)})", ImGuiColors.TankBlue),
+                StepKind.Buy => ($"{indent}Buy {name} x{s.Quantity}{(s.Hq ? " (HQ)" : "")}", ImGuiColors.DalamudOrange),
+                StepKind.Gather => ($"{indent}Gather {name} x{s.Quantity}", ImGuiColors.ParsedGold),
+                _ => ($"{indent}Use {s.Quantity} {name} you have", ImGuiColors.HealerGreen),
+            };
+            ImGui.TextColored(colour, text);
+
+            if (s.Kind == StepKind.Buy)
+            {
+                ImGui.TableSetColumnIndex(4);
+                ImGui.TextUnformatted(s.Cost == 0 ? "shared" : Gil(s.Cost));
+                if (s.Cost == 0 && ImGui.IsItemHovered()) ImGui.SetTooltip("Covered by a stack another mission already buys.");
+                ImGui.TableSetColumnIndex(7);
+                if (ImGui.SmallButton("Market")) Handoff.Market(s.ItemId, s.Hq);
+            }
+            else if (s.Kind == StepKind.Gather && Handoff.GatherBuddyLoaded)
+            {
+                ImGui.TableSetColumnIndex(7);
+                if (ImGui.SmallButton("Gather")) Handoff.Gather(s.ItemId);
+            }
+        }
     }
 
     private static void DrawPlanTooltip(MissionPlan p)
@@ -222,7 +322,7 @@ public sealed class MainWindow : Window
 
         if (p.Verdict == Verdict.Craft && p.Recipe != null)
         {
-            var crafts = p.Steps.Where(s => s.Kind == StepKind.Craft).Select(s => (s.Recipe!, s.Quantity)).ToList();
+            var crafts = Planner.CraftOrder(p);
             using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
                 if (ImGui.SmallButton("Craft")) CraftQueue.Start(crafts);
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -264,6 +364,9 @@ public sealed class MainWindow : Window
             return;
         }
 
+        var skipped = plan.Missions.Count(p => p.Verdict == Verdict.Skipped);
+        if (skipped > 0)
+            ImGui.TextDisabled($"Only for the missions you've ticked ({plan.Missions.Count - skipped} of {plan.Missions.Count}).");
         var toCheck = plan.Shopping.Count(s => !s.Live);
         if (toCheck > 0)
             ImGui.TextColored(ImGuiColors.DalamudYellow,
