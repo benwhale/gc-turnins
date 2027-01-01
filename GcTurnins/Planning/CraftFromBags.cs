@@ -102,8 +102,11 @@ public static unsafe class CraftFromBags
         var list = string.Join(", ", r.Crafts.Select(c => $"{GameData.ItemName(c.Recipe.ItemId)} x{c.Crafts}"));
         Plugin.Chat.Print($"[GC Turn-ins] Asking Artisan to craft, in order: {list}.");
         if (r.Missing.Count > 0)
-            Plugin.Chat.PrintError("[GC Turn-ins] Missing (buy or gather these, or Artisan will stop): "
-                + string.Join(", ", r.Missing.Select(m => $"{GameData.ItemName(m.Key)} x{m.Value}")) + ".");
+        {
+            string Stored(uint id) => plan.FromStorage.Find(s => s.ItemId == id) is { Where: not "" } s ? $" (in {s.Where})" : "";
+            Plugin.Chat.PrintError("[GC Turn-ins] Not in your bags (take out, buy or gather these, or Artisan will stop): "
+                + string.Join(", ", r.Missing.Select(m => $"{GameData.ItemName(m.Key)} x{m.Value}{Stored(m.Key)}")) + ".");
+        }
         CraftQueue.Start(r.Crafts);
     }
 

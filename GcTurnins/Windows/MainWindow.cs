@@ -39,7 +39,7 @@ public sealed class MainWindow : Window
         if (!tabs) return;
         using (var tab = ImRaii.TabItem("Today's missions"))
             if (tab) DrawMissions(plan);
-        using (var tab = ImRaii.TabItem($"Shopping list ({plan.Shopping.Count})###shop"))
+        using (var tab = ImRaii.TabItem($"Shopping list ({plan.Shopping.Count + plan.FromStorage.Count})###shop"))
             if (tab) DrawShopping(plan);
         using (var tab = ImRaii.TabItem($"To craft ({plan.Crafting.Count})###craft"))
             if (tab) DrawCrafting(plan);
@@ -386,6 +386,14 @@ public sealed class MainWindow : Window
 
     private void DrawShopping(Plan plan)
     {
+        if (plan.FromStorage.Count > 0)
+        {
+            ImGui.TextColored(ImGuiColors.DalamudOrange, "Take these out first (crafting and turn-ins only use your bags):");
+            using (ImRaii.PushIndent())
+                foreach (var s in plan.FromStorage)
+                    ImGui.TextUnformatted($"{GameData.ItemName(s.ItemId)} x{s.Quantity}" + (s.Where == "" ? "" : $": {s.Where}"));
+            ImGui.Spacing();
+        }
         if (plan.Shopping.Count == 0)
         {
             ImGui.TextWrapped("Nothing to buy.");

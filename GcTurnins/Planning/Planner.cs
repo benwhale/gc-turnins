@@ -81,8 +81,17 @@ public sealed class Plan
     /// <summary>Everything to craft, materials first.</summary>
     public List<CraftLine> Crafting { get; } = new();
 
+    /// <summary>
+    /// Items the plan uses that aren't in your bags: they're with a retainer or in the saddlebag, and crafting and
+    /// handing in only take from your bags, so take these out first.
+    /// </summary>
+    public List<StorageLine> FromStorage { get; } = new();
+
     public int ShoppingTotal => Shopping.Sum(s => s.Purchase?.Cost ?? 0);
 }
+
+/// <param name="Where">Who holds them, such as "Retainer A (2), saddlebag (1)".</param>
+public sealed record StorageLine(uint ItemId, int Quantity, string Where);
 
 /// <summary>
 /// Works out the cheapest way to fill each mission. Missions are planned in order against one shared pool of
@@ -205,11 +214,39 @@ public sealed class Planner
                 }
             }
         }
+        // What the plan uses from your holdings beyond what's in your bags (and armoury) has to come out of storage.
+        if (config.CountRetainers && ch != null)
+        {
+            var used = new Dictionary<uint, int>();
+            foreach (var p in plan.Missions)
+                foreach (var s in p.Steps.Where(s => s.Kind == StepKind.Use))
+                    used[s.ItemId] = used.GetValueOrDefault(s.ItemId) + s.Quantity;
+            foreach (var (id, qty) in used.OrderBy(u => GameData.ItemName(u.Key)))
+            {
+                var (nq, hq) = Holdings.Count(id, ch, false);
+                var short_ = qty - nq - hq;
+                if (short_ > 0) plan.FromStorage.Add(new StorageLine(id, short_, WhereStored(id)));
+            }
+        }
+
         foreach (var (id, qty) in gather.OrderBy(g => GameData.GatherKindOf(g.Key)))
             plan.Gathering.Add(new GatherLine(id, qty, GameData.GatherKindOf(id)));
         // Each craft after the crafts that make its materials, materials before mission items where either works.
         plan.Crafting.AddRange(MaterialsFirst(crafts.Where(c => !c.ForMission).Concat(crafts.Where(c => c.ForMission)).ToList()));
         return plan;
+    }
+
+    private string WhereStored(uint itemId)
+    {
+        var parts = new List<string>();
+        foreach (var (rid, items) in ch!.Retainers)
+        {
+            var n = items.GetValueOrDefault(itemId) + items.GetValueOrDefault(itemId + Holdings.HqOffset);
+            if (n > 0) parts.Add($"{ch.RetainerNames.GetValueOrDefault(rid, "a retainer")} ({n})");
+        }
+        var bag = ch.Saddlebag.GetValueOrDefault(itemId) + ch.Saddlebag.GetValueOrDefault(itemId + Holdings.HqOffset);
+        if (bag > 0) parts.Add($"saddlebag ({bag})");
+        return string.Join(", ", parts);
     }
 
     private static bool WantsHq(Mission m, bool preferHq) => preferHq && !m.IsProvisioning && GameData.CanBeHq(m.ItemId);
