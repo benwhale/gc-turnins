@@ -113,6 +113,12 @@ public sealed class Planner
     /// <summary>What you hold and haven't planned to use yet.</summary>
     private Dictionary<uint, int> pool = new();
 
+    /// <summary>Of <see cref="pool"/>, the spare output of planned crafts (used before what you hold).</summary>
+    private Dictionary<uint, int> spare = new();
+
+    /// <summary>What you held when planning started (bags, armoury, and storage when counted).</summary>
+    private readonly Dictionary<uint, int> heldAtStart = new();
+
     /// <summary>How many of each item the shopping list buys so far.</summary>
     private Dictionary<uint, int> demand = new();
 
@@ -217,14 +223,13 @@ public sealed class Planner
         // What the plan uses from your holdings beyond what's in your bags (and armoury) has to come out of storage.
         if (config.CountRetainers && ch != null)
         {
-            var used = new Dictionary<uint, int>();
-            foreach (var p in plan.Missions)
-                foreach (var s in p.Steps.Where(s => s.Kind == StepKind.Use))
-                    used[s.ItemId] = used.GetValueOrDefault(s.ItemId) + s.Quantity;
-            foreach (var (id, qty) in used.OrderBy(u => GameData.ItemName(u.Key)))
+            // Taken from what you hold = held at the start minus what's left (less spare craft output, which you'll make).
+            foreach (var (id, start) in heldAtStart.OrderBy(u => GameData.ItemName(u.Key)))
             {
+                if (!pool.TryGetValue(id, out var left)) continue; // only looked at in a trial that was undone
+                var taken = start - (left - spare.GetValueOrDefault(id));
                 var (nq, hq) = Holdings.Count(id, ch, false);
-                var short_ = qty - nq - hq;
+                var short_ = taken - nq - hq;
                 if (short_ > 0) plan.FromStorage.Add(new StorageLine(id, short_, WhereStored(id)));
             }
         }
@@ -284,13 +289,14 @@ public sealed class Planner
         return result;
     }
 
-    private sealed record State(Dictionary<uint, int> Pool, Dictionary<uint, int> Demand, Dictionary<uint, bool> BuyHq);
+    private sealed record State(Dictionary<uint, int> Pool, Dictionary<uint, int> Spare, Dictionary<uint, int> Demand, Dictionary<uint, bool> BuyHq);
 
-    private State Save() => new(new(pool), new(demand), new(buyHq));
+    private State Save() => new(new(pool), new(spare), new(demand), new(buyHq));
 
     private void Restore(State saved)
     {
         pool = saved.Pool;
+        spare = saved.Spare;
         demand = saved.Demand;
         buyHq = saved.BuyHq;
     }
@@ -301,6 +307,7 @@ public sealed class Planner
         {
             var (nq, hq) = Holdings.Count(itemId, ch, config.CountRetainers);
             pool[itemId] = n = nq + hq;
+            heldAtStart[itemId] = n;
         }
         return n;
     }
@@ -311,12 +318,15 @@ public sealed class Planner
         var available = Available(itemId);
         var use = Math.Min(available, quantity);
         pool[itemId] = available - use;
+        spare[itemId] = Math.Max(0, spare.GetValueOrDefault(itemId) - use);
         return use;
     }
 
     private void Return(uint itemId, int quantity)
     {
-        if (quantity > 0) pool[itemId] = Available(itemId) + quantity;
+        if (quantity <= 0) return;
+        pool[itemId] = Available(itemId) + quantity;
+        spare[itemId] = spare.GetValueOrDefault(itemId) + quantity;
     }
 
     private bool YouCanGather(uint itemId)
