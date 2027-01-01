@@ -238,7 +238,7 @@ public sealed class MainWindow : Window
                         ImGui.SameLine(0, 2);
                         ImGui.TextColored(skipped ? ImGuiColors.DalamudGrey3 : ImGuiColors.TankBlue, $"+{q.SubCrafts}");
                         if (ImGui.IsItemHovered())
-                            ImGui.SetTooltip($"Includes making {q.SubCrafts} of the materials yourself, where that's cheaper than buying them. Click the item to see them.");
+                            ImGui.SetTooltip($"Includes making {q.SubCrafts} of the materials yourself, where that's cheaper than buying them." + (skipped ? "" : " Click the item to see them."));
                     }
                 }
 
