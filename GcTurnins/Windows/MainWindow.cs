@@ -323,14 +323,13 @@ public sealed class MainWindow : Window
 
         if (p.Verdict == Verdict.Craft && p.Recipe != null)
         {
-            var crafts = Planner.CraftOrder(p);
+            var crafts = (int)Math.Ceiling(p.Needed / (double)p.Recipe.Yield);
             using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
-                if (ImGui.SmallButton("Craft")) CraftQueue.Start(crafts);
+                if (ImGui.SmallButton("Craft")) CraftFromBags.Start([(p.Recipe, crafts)]);
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip(!Handoff.ArtisanLoaded ? "Needs Artisan."
-                    : crafts.Count > 1
-                        ? $"Ask Artisan to make the {crafts.Count - 1} materials first, then the item. Buy what's on the shopping list first."
-                        : "Ask Artisan to craft it. Buy what's on the shopping list first.");
+                    : "Ask Artisan to make it. Any material you're short of that you can craft is made first, from what's in your bags. "
+                      + "Chat says what it'll make and anything still missing.");
             ImGui.SameLine();
             if (ImGui.SmallButton("Recipe")) Handoff.OpenRecipe(p.Recipe);
             ImGui.SameLine();
@@ -448,9 +447,11 @@ public sealed class MainWindow : Window
 
         using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
             if (ImGui.Button("Craft everything with Artisan"))
-                CraftQueue.Start(plan.Crafting.Select(c => (c.Recipe, c.Crafts)));
+                CraftFromBags.Start(plan.Crafting.Where(c => c.ForMission).Select(c => (c.Recipe, c.Crafts)));
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(Handoff.ArtisanLoaded ? "Top to bottom, one at a time. Buy and gather the rest first." : "Needs Artisan.");
+            ImGui.SetTooltip(Handoff.ArtisanLoaded
+                ? "Makes every mission item, crafting any material you're short of first, from what's in your bags. Buy and gather the rest first."
+                : "Needs Artisan.");
         ImGui.TextDisabled("Materials first, then the mission items.");
 
         var i = 0;
@@ -458,7 +459,7 @@ public sealed class MainWindow : Window
         {
             using var id = ImRaii.PushId(i++);
             using (ImRaii.Disabled(!Handoff.ArtisanLoaded))
-                if (ImGui.SmallButton("Craft")) CraftQueue.Start([(c.Recipe, c.Crafts)]);
+                if (ImGui.SmallButton("Craft")) CraftFromBags.Start([(c.Recipe, c.Crafts)]);
             ImGui.SameLine();
             if (ImGui.SmallButton("Recipe")) Handoff.OpenRecipe(c.Recipe);
             ImGui.SameLine();
