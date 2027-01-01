@@ -24,6 +24,8 @@ public static class CraftQueue
     private static DateTime phaseSince;
     private static DateTime idleSince;
     private static string current = "";
+    private static uint currentItem;
+    private static int countBefore;
 
     public static bool IsRunning => phase != Phase.Idle || queue.Count > 0;
 
@@ -43,6 +45,20 @@ public static class CraftQueue
         Status = "";
     }
 
+    private static unsafe int BagCount(uint itemId)
+    {
+        var im = FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();
+        return im == null ? 0 : im->GetInventoryItemCount(itemId, false, false, false) + im->GetInventoryItemCount(itemId, true, false, false);
+    }
+
+    private static void Failed()
+    {
+        var rest = queue.Count;
+        Stop();
+        Plugin.Chat.PrintError($"[GC Turn-ins] Artisan didn't craft {current}. That usually means a material is missing from your bags "
+            + "(Artisan's own log says which)." + (rest > 0 ? $" Stopped the {rest} crafts after it." : ""));
+    }
+
     internal static void OnUpdate(IFramework framework)
     {
         if (!IsRunning) return;
@@ -60,6 +76,8 @@ public static class CraftQueue
                     return;
                 }
                 current = $"{GameData.ItemName(recipe.ItemId)} x{crafts}";
+                currentItem = recipe.ItemId;
+                countBefore = BagCount(recipe.ItemId);
                 Status = $"Crafting {current}" + (queue.Count > 0 ? $", then {queue.Count} more" : "");
                 phase = Phase.Starting;
                 phaseSince = now;
@@ -74,10 +92,8 @@ public static class CraftQueue
                 }
                 else if (now - phaseSince > StartTimeout)
                 {
-                    // Artisan quietly gives up when the bags lack a material, before it even switches job.
-                    Plugin.Chat.PrintError($"[GC Turn-ins] Artisan didn't start {current}. That usually means a material is missing from your bags.");
-                    phase = Phase.Idle; // move on to the next one
-                    if (queue.Count == 0) Status = "";
+                    Failed();
+                    return;
                 }
                 break;
 
@@ -91,6 +107,13 @@ public static class CraftQueue
                 if (idleSince == DateTime.MaxValue) idleSince = now;
                 if (now - idleSince < SettleTime) return;
                 phase = Phase.Idle;
+                if (BagCount(currentItem) <= countBefore)
+                {
+                    // Artisan gives up quietly when a material is missing, before it even switches job. Everything
+                    // after this in the queue would fail the same way, so stop here and say so.
+                    Failed();
+                    return;
+                }
                 if (queue.Count == 0) Status = "";
                 break;
         }

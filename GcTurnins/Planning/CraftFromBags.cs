@@ -68,14 +68,29 @@ public static unsafe class CraftFromBags
     }
 
     /// <summary>Resolves, tells you in chat what will be made and what's missing, and starts Artisan.</summary>
-    public static void Start(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets, Plan plan)
+    public static void Start(IEnumerable<(RecipeInfo Recipe, int Crafts)> targets, Plan plan, CharacterData? ch)
     {
         var list_ = targets.ToList();
         var making = list_.Select(t => t.Recipe.ItemId).ToHashSet();
-        var reserved = new Dictionary<uint, int>();
+        // What each ticked mission will hand in from what you hold. A mission being crafted only keeps the copies the
+        // plan already counted on (the crafts make the rest). Retainer and saddlebag copies are assumed to go first,
+        // so only the part that has to come from your bags is held back.
+        var taken = new Dictionary<uint, int>();
         foreach (var mp in plan.Missions)
-            if (mp.Verdict != Verdict.Skipped && !making.Contains(mp.Mission.ItemId))
-                reserved[mp.Mission.ItemId] = reserved.GetValueOrDefault(mp.Mission.ItemId) + (int)mp.Mission.Quantity;
+        {
+            if (mp.Verdict == Verdict.Skipped) continue;
+            var id = mp.Mission.ItemId;
+            var q = making.Contains(id) ? Math.Max(0, (int)mp.Mission.Quantity - mp.Needed) : (int)mp.Mission.Quantity;
+            taken[id] = taken.GetValueOrDefault(id) + q;
+        }
+        var reserved = new Dictionary<uint, int>();
+        foreach (var (id, q) in taken)
+        {
+            var (anq, ahq) = Holdings.Count(id, ch, true);
+            var (bnq, bhq) = Holdings.Count(id, ch, false);
+            var fromBags = Math.Max(0, q - (anq + ahq - bnq - bhq));
+            if (fromBags > 0) reserved[id] = fromBags;
+        }
 
         var r = Resolve(list_, reserved);
         if (r.Crafts.Count == 0) return;
